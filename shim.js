@@ -1,67 +1,52 @@
-/* 산재 사건 진행 관리 - 독립 웹앱용 연결 코드
- * 원래 Claude 아티팩트의 window.claude(db, user) 자리를 Supabase 로그인 + 암호화 저장소로 대신합니다.
- * 사건 내용은 이 기기에서 AES-GCM으로 암호화한 뒤에만 서버로 올라갑니다(암호 문구는 서버로 가지 않음).
+/* 산재 사건 진행 관리 - 독립 웹앱용 연결 코드 (구글 드라이브 저장)
+ * 원래 Claude 아티팩트의 window.claude(db, user, mcp) 자리를, 내 구글 계정의 Apps Script 웹앱(드라이브 저장소)으로 대신합니다.
+ * 사건 기록은 내 구글 드라이브의 '산재사건관리 앱 데이터/sanjae-data.json'에 저장됩니다.
  */
 (function () {
   "use strict";
-  var SB_URL = "https://oxaxasrfjhntjnzqtjhy.supabase.co";
-  var SB_KEY = "sb_publishable_ph9Cp0FCS5aEE1YTDVmumQ_I2RtlsUx";
-  var TABLE = "sanjae_docs", EK = "sanjae-ek", CHECK_ID = "m_check";
-
-  var sb = window.supabase.createClient(SB_URL, SB_KEY, {
-    auth: { persistSession: true, autoRefreshToken: true, storageKey: "sanjae-auth" }
-  });
-  var ctx = { uid: null, key: null };
+  var K_URL = "sanjae-gas", K_PW = "sanjae-gaspw";
+  var cfg = { url: "", pw: "" };
+  try { cfg.url = localStorage.getItem(K_URL) || ""; cfg.pw = localStorage.getItem(K_PW) || ""; } catch (e) {}
   var readyResolve, ready = new Promise(function (r) { readyResolve = r; });
+  var isReady = false;
 
-  /* ---------- 암호화 ---------- */
-  function b64(buf) { var a = new Uint8Array(buf), s = ""; for (var i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); }
-  function unb64(s) { var b = atob(s), a = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; }
-  function deriveKey(pass, uid) {
-    var te = new TextEncoder();
-    return crypto.subtle.importKey("raw", te.encode(pass), "PBKDF2", false, ["deriveKey"]).then(function (base) {
-      return crypto.subtle.deriveKey({ name: "PBKDF2", salt: te.encode("sanjae-v1-" + uid), iterations: 200000, hash: "SHA-256" },
-        base, { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
-    });
-  }
-  function importKey(raw) { return crypto.subtle.importKey("raw", unb64(raw), "AES-GCM", true, ["encrypt", "decrypt"]); }
-  function saveKey(key, uid) {
-    return crypto.subtle.exportKey("raw", key).then(function (raw) {
-      try { localStorage.setItem(EK, JSON.stringify({ uid: uid, k: b64(raw) })); } catch (e) {}
-    });
-  }
-  function loadKey(uid) {
-    try { var o = JSON.parse(localStorage.getItem(EK) || "null"); if (o && o.uid === uid && o.k) return o.k; } catch (e) {}
-    return null;
-  }
-  function enc(obj) {
-    var iv = crypto.getRandomValues(new Uint8Array(12));
-    var txt = typeof obj === "string" ? obj : JSON.stringify(obj);
-    return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, ctx.key, new TextEncoder().encode(txt)).then(function (ct) {
-      var out = new Uint8Array(12 + ct.byteLength); out.set(iv); out.set(new Uint8Array(ct), 12);
-      return "v1:" + b64(out);
-    });
-  }
-  function dec(str, key) {
-    if (typeof str !== "string" || str.slice(0, 3) !== "v1:") return Promise.reject(new Error("format"));
-    var a = unb64(str.slice(3));
-    return crypto.subtle.decrypt({ name: "AES-GCM", iv: a.slice(0, 12) }, key || ctx.key, a.slice(12)).then(function (pt) { return new TextDecoder().decode(pt); });
+  /* ---------- 서버 호출 ---------- */
+  function mkErr(code, msg) { var e = new Error(msg || code); e.code = code; return e; }
+  function call(req, opt) {
+    opt = opt || {};
+    var body = Object.assign({}, req, { pw: opt.pw !== undefined ? opt.pw : cfg.pw });
+    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    var tm = setTimeout(function () { if (ctl) ctl.abort(); }, 45000);
+    return fetch(opt.url || cfg.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.json(); }, function () { throw mkErr("network", "network"); })
+      .then(function (j) {
+        clearTimeout(tm);
+        if (!j || !j.ok) {
+          var c = (j && j.error) || "server";
+          if (c === "auth" && isReady && !opt.quiet) authLost();
+          throw mkErr(c, c);
+        }
+        return j;
+      }, function (e) { clearTimeout(tm); throw e && e.code ? e : mkErr("network", "network"); });
   }
 
-  /* ---------- 로그인 화면 ---------- */
-  var gate = null;
+  /* ---------- 연결 화면 ---------- */
+  var gate = null, cssDone = false;
   function css() {
+    if (cssDone) return; cssDone = true;
     var s = document.createElement("style");
     s.textContent =
-      "#authGate{position:fixed;inset:0;z-index:100000;background:#f3f5f8;display:flex;align-items:center;justify-content:center;padding:16px;font-family:'Noto Sans KR',system-ui,-apple-system,'Malgun Gothic',sans-serif;color:#1a2330}" +
-      "#authGate .box{background:#fff;border:1px solid #dce1e8;border-radius:14px;padding:24px;width:100%;max-width:380px;box-shadow:0 6px 24px rgba(20,30,50,.08)}" +
-      "#authGate h1{font-size:19px;margin:0 0 4px}#authGate p{font-size:13px;color:#5b6676;margin:6px 0 14px;line-height:1.55}" +
-      "#authGate label{display:block;font-size:13px;font-weight:700;margin:12px 0 4px}" +
-      "#authGate input{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 11px;border:1px solid #c5ccd6;border-radius:8px;background:#fff;color:#1a2330}" +
-      "#authGate button{font:inherit;cursor:pointer}#authGate .go{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;background:#1d5fb8;color:#fff;font-weight:700;font-size:15px}" +
-      "#authGate .go[disabled]{opacity:.6}#authGate .alt{background:none;border:0;color:#1d5fb8;font-size:13px;margin-top:12px;padding:4px;text-decoration:underline}" +
-      "#authGate .err{color:#a92f1d;font-size:13px;margin-top:10px;min-height:1em;white-space:pre-wrap}" +
-      "#authGate .warn{background:#fbeccb;color:#6b4300;border-radius:8px;padding:9px 10px;font-size:12.5px;line-height:1.5;margin:8px 0}";
+      "#authGate,#qrBox{position:fixed;inset:0;z-index:100000;background:#f3f5f8;display:flex;align-items:center;justify-content:center;padding:16px;font-family:'Noto Sans KR',system-ui,-apple-system,'Malgun Gothic',sans-serif;color:#1a2330}" +
+      "#qrBox{background:rgba(20,30,50,.55)}" +
+      ".agbox{background:#fff;border:1px solid #dce1e8;border-radius:14px;padding:24px;width:100%;max-width:400px;box-shadow:0 6px 24px rgba(20,30,50,.08);max-height:96vh;overflow:auto}" +
+      ".agbox h1{font-size:19px;margin:0 0 4px}.agbox p{font-size:13px;color:#5b6676;margin:6px 0 14px;line-height:1.55}" +
+      ".agbox label{display:block;font-size:13px;font-weight:700;margin:12px 0 4px}" +
+      ".agbox input{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 11px;border:1px solid #c5ccd6;border-radius:8px;background:#fff;color:#1a2330}" +
+      ".agbox button{font:inherit;cursor:pointer}.agbox .go{width:100%;margin-top:16px;padding:11px;border:0;border-radius:8px;background:#1d5fb8;color:#fff;font-weight:700;font-size:15px}" +
+      ".agbox .go[disabled]{opacity:.6}.agbox .alt{background:none;border:0;color:#1d5fb8;font-size:13px;margin-top:12px;padding:4px;text-decoration:underline}" +
+      ".agbox .err{color:#a92f1d;font-size:13px;margin-top:10px;min-height:1em;white-space:pre-wrap}" +
+      ".agbox .warn{background:#fbeccb;color:#6b4300;border-radius:8px;padding:9px 10px;font-size:12.5px;line-height:1.5;margin:8px 0}" +
+      ".agbox img.qr{display:block;margin:10px auto;width:260px;max-width:100%;image-rendering:pixelated}";
     document.head.appendChild(s);
   }
   function ensureGate() {
@@ -79,164 +64,150 @@
     return e;
   }
   function field(box, label, attrs) {
-    var l = el("label", { "for": attrs.id }, label); box.appendChild(l);
+    box.appendChild(el("label", { "for": attrs.id }, label));
     var i = el("input", attrs); box.appendChild(i); return i;
   }
   function render(build) {
     var g = ensureGate(); g.innerHTML = "";
-    var box = el("div", { "class": "box" }); g.appendChild(box);
+    var box = el("div", { "class": "agbox" }); g.appendChild(box);
     box.appendChild(el("h1", null, "산재 사건 진행 관리"));
     build(box);
   }
-  function msg(e) {
-    var m = e && (e.message || e.error_description) || "";
-    if (/Invalid login/i.test(m)) return "이메일 또는 비밀번호가 맞지 않습니다.";
-    if (/already registered|already been registered/i.test(m)) return "이미 가입된 이메일입니다. 로그인해 주세요.";
-    if (/signups? not allowed|Signups not allowed/i.test(m)) return "새 계정 만들기는 닫혀 있습니다.";
-    if (/at least 6|Password should/i.test(m)) return "비밀번호는 6자 이상이어야 합니다.";
-    if (/rate limit/i.test(m)) return "잠시 후 다시 시도해 주세요.";
-    if (/fetch|network|Failed/i.test(m)) return "인터넷 연결을 확인해 주세요.";
-    return m || "문제가 생겼습니다. 다시 시도해 주세요.";
+  function errText(e) {
+    var c = e && e.code;
+    if (c === "auth") return "접속 비밀번호가 맞지 않습니다.";
+    if (c === "locked") return "비밀번호를 여러 번 틀려서 10분간 잠겼습니다. 잠시 후 다시 시도해 주세요.";
+    if (c === "short") return "비밀번호는 8자 이상이어야 합니다.";
+    if (c === "already") return "이미 비밀번호가 정해져 있습니다. 로그인해 주세요.";
+    if (c === "network") return "연결할 수 없습니다. 인터넷 연결과 주소를 확인해 주세요.";
+    return "문제가 생겼습니다. (" + (c || "알 수 없음") + ")";
   }
 
-  function showLogin(signup) {
+  function showUrl(msg) {
     render(function (box) {
-      box.appendChild(el("p", null, signup ? "처음 한 번만 계정을 만듭니다." : "로그인하면 휴대폰과 컴퓨터의 사건 기록이 같이 보입니다."));
-      var em = field(box, "이메일", { id: "agEmail", type: "email", autocomplete: "username", inputmode: "email" });
-      var pw = field(box, "비밀번호", { id: "agPw", type: "password", autocomplete: signup ? "new-password" : "current-password" });
-      var err = el("div", { "class": "err", role: "alert" });
-      var go = el("button", { type: "button", "class": "go" }, signup ? "계정 만들기" : "로그인");
+      box.appendChild(el("p", null, "이 기기를 내 구글 드라이브 저장소에 연결합니다. 컴퓨터 앱에서 '휴대폰 연결 (QR)'을 눌러 나오는 QR을 찍으면 자동으로 연결됩니다. 직접 하시려면 '연결 주소'를 붙여넣어 주세요."));
+      var u = field(box, "연결 주소", { id: "agUrl", type: "url", placeholder: "https://script.google.com/macros/s/…/exec", autocomplete: "off" });
+      var err = el("div", { "class": "err", role: "alert" }, msg || "");
+      var go = el("button", { type: "button", "class": "go" }, "연결");
       box.appendChild(err); box.appendChild(go);
-      var alt = el("button", { type: "button", "class": "alt" }, signup ? "이미 계정이 있어요" : "처음이에요 (계정 만들기)");
-      alt.onclick = function () { showLogin(!signup); };
-      box.appendChild(alt);
-      function submit() {
-        err.textContent = ""; go.disabled = true;
-        var email = em.value.trim(), pass = pw.value;
-        if (!email || !pass) { err.textContent = "이메일과 비밀번호를 입력해 주세요."; go.disabled = false; return; }
-        var p = signup ? sb.auth.signUp({ email: email, password: pass }) : sb.auth.signInWithPassword({ email: email, password: pass });
-        p.then(function (r) {
-          if (r.error) throw r.error;
-          var s = r.data && r.data.session;
-          if (!s) throw new Error("계정이 만들어졌지만 이메일 확인이 필요합니다. 메일함을 확인해 주세요.");
-          ctx.uid = s.user.id; afterAuth();
-        }).catch(function (e) { err.textContent = msg(e); go.disabled = false; });
-      }
-      go.onclick = submit;
-      pw.addEventListener("keydown", function (ev) { if (ev.key === "Enter") submit(); });
+      go.onclick = function () {
+        var v = u.value.trim();
+        if (!/^https:\/\/script\.google\.com\/macros\/s\/[^\s]+\/exec$/.test(v)) { err.textContent = "주소 형식이 맞지 않습니다."; return; }
+        cfg.url = v; try { localStorage.setItem(K_URL, v); } catch (e) {}
+        showStatus();
+      };
     });
   }
-
-  function afterAuth() {
-    var raw = loadKey(ctx.uid);
-    if (raw) { importKey(raw).then(function (k) { ctx.key = k; finish(); }, function () { showPassLoading(); }); }
-    else showPassLoading();
-  }
-  function showPassLoading() {
+  function showStatus() {
     render(function (box) { box.appendChild(el("p", null, "확인하는 중…")); });
-    sb.from(TABLE).select("id,data").eq("id", CHECK_ID).maybeSingle().then(function (r) {
-      if (r.error) throw r.error;
-      showPass(r.data ? r.data.data : null);
-    }).catch(function (e) {
+    call({ a: "status" }, { quiet: true }).then(function (j) { showPw(!j.inited); }, function (e) {
       render(function (box) {
-        box.appendChild(el("p", null, msg(e)));
-        var b = el("button", { type: "button", "class": "go" }, "다시 시도"); b.onclick = showPassLoading; box.appendChild(b);
-        var o = el("button", { type: "button", "class": "alt" }, "로그아웃"); o.onclick = function () { logout(true); }; box.appendChild(o);
+        box.appendChild(el("p", null, errText(e)));
+        var b = el("button", { type: "button", "class": "go" }, "다시 시도"); b.onclick = showStatus; box.appendChild(b);
+        var o = el("button", { type: "button", "class": "alt" }, "주소 다시 입력"); o.onclick = function () { showUrl(); }; box.appendChild(o);
       });
     });
   }
-  function showPass(checkData) {
-    var creating = !checkData;
+  function showPw(creating, msg) {
     render(function (box) {
       box.appendChild(el("p", null, creating
-        ? "사건 내용은 이 기기에서 암호화된 뒤에만 서버로 올라갑니다. 그때 쓰는 '데이터 암호 문구'를 정해 주세요."
-        : "이 기기에서 처음 여는 것입니다. 정해 두신 '데이터 암호 문구'를 입력해 주세요."));
-      var p1 = field(box, "데이터 암호 문구", { id: "agPass", type: "password", autocomplete: "off" });
-      var p2 = creating ? field(box, "한 번 더 입력", { id: "agPass2", type: "password", autocomplete: "off" }) : null;
-      if (creating) box.appendChild(el("div", { "class": "warn" }, "이 문구를 잊으면 서버에 저장된 사건 내용을 아무도 복구할 수 없습니다. 휴대폰과 컴퓨터 모두 같은 문구를 입력해야 합니다. 안전한 곳에 적어 두세요."));
-      var err = el("div", { "class": "err", role: "alert" });
-      var go = el("button", { type: "button", "class": "go" }, "확인");
+        ? "처음 한 번만 '접속 비밀번호'를 정합니다. 휴대폰과 컴퓨터 모두 이 비밀번호로 연결합니다. (8자 이상)"
+        : "정해 둔 '접속 비밀번호'를 입력해 주세요."));
+      var p1 = field(box, "접속 비밀번호", { id: "agPw", type: "password", autocomplete: creating ? "new-password" : "current-password" });
+      var p2 = creating ? field(box, "한 번 더 입력", { id: "agPw2", type: "password", autocomplete: "new-password" }) : null;
+      if (creating) box.appendChild(el("div", { "class": "warn" }, "이 비밀번호를 잊어도 사건 기록은 내 구글 드라이브에 그대로 있습니다. 구글 Apps Script에서 비밀번호를 다시 정할 수 있습니다."));
+      var err = el("div", { "class": "err", role: "alert" }, msg || "");
+      var go = el("button", { type: "button", "class": "go" }, creating ? "비밀번호 정하고 시작" : "확인");
       box.appendChild(err); box.appendChild(go);
-      var o = el("button", { type: "button", "class": "alt" }, "로그아웃"); o.onclick = function () { logout(true); }; box.appendChild(o);
+      var alt = el("button", { type: "button", "class": "alt" }, "주소 다시 입력"); alt.onclick = function () { showUrl(); }; box.appendChild(alt);
       function submit() {
         err.textContent = "";
-        var pass = p1.value;
-        if (pass.length < 6) { err.textContent = "암호 문구는 6자 이상으로 해 주세요."; return; }
-        if (creating && p2.value !== pass) { err.textContent = "두 번 입력한 문구가 같지 않습니다."; return; }
-        go.disabled = true; go.textContent = "확인하는 중…";
-        deriveKey(pass, ctx.uid).then(function (key) {
-          if (creating) {
-            ctx.key = key;
-            return enc("ok").then(function (d) {
-              return sb.from(TABLE).upsert({ user_id: ctx.uid, id: CHECK_ID, data: d, updated_at: new Date().toISOString() }, { onConflict: "user_id,id" });
-            }).then(function (r) { if (r.error) throw r.error; return key; });
-          }
-          return dec(checkData, key).then(function (t) {
-            if (t !== "ok") throw new Error("bad");
-            return key;
-          }, function () { var x = new Error("문구가 다릅니다. 다시 입력해 주세요."); x.bad = true; throw x; });
-        }).then(function (key) {
-          ctx.key = key; return saveKey(key, ctx.uid);
-        }).then(finish, function (e) { err.textContent = msg(e); go.disabled = false; go.textContent = "확인"; });
+        var pw = p1.value;
+        if (pw.length < 8) { err.textContent = "비밀번호는 8자 이상이어야 합니다."; return; }
+        if (creating && p2.value !== pw) { err.textContent = "두 번 입력한 비밀번호가 같지 않습니다."; return; }
+        go.disabled = true;
+        call({ a: creating ? "init" : "auth" }, { pw: pw, quiet: true }).then(function () {
+          cfg.pw = pw; try { localStorage.setItem(K_PW, pw); } catch (e) {}
+          finish();
+        }, function (e) { err.textContent = errText(e); go.disabled = false; });
       }
       go.onclick = submit;
       (p2 || p1).addEventListener("keydown", function (ev) { if (ev.key === "Enter") submit(); });
     });
   }
+  function authLost() {
+    cfg.pw = ""; try { localStorage.removeItem(K_PW); } catch (e) {}
+    showPw(false, "접속 비밀번호가 바뀌었거나 맞지 않습니다. 다시 입력해 주세요.");
+  }
   function finish() {
     if (gate) { gate.remove(); gate = null; }
-    readyResolve(ctx);
+    if (!isReady) { isReady = true; readyResolve(); }
+    else if (window.__sanjaeRefresh) window.__sanjaeRefresh();
   }
 
-  function logout(force) {
-    function wipe() {
-      try {
-        Object.keys(localStorage).forEach(function (k) { if (/^sanjae-/.test(k)) localStorage.removeItem(k); });
-      } catch (e) {}
-      sb.auth.signOut().then(function () { location.reload(); }, function () { location.reload(); });
-    }
-    if (force) { wipe(); return; }
+  function logout() {
     var st = (document.getElementById("syncState") || {}).textContent || "";
-    var warn = /동기화됨/.test(st) ? "" : "\n\n지금 동기화가 끝나지 않은 상태입니다. 아직 서버에 올라가지 않은 내용은 사라질 수 있습니다.";
-    if (confirm("로그아웃하면 이 기기에 저장된 사건 기록도 지워집니다. (서버에 저장된 내용은 그대로 남습니다.)" + warn + "\n\n로그아웃할까요?")) wipe();
+    var warn = /동기화됨/.test(st) ? "" : "\n\n지금 동기화가 끝나지 않은 상태입니다. 아직 드라이브에 올라가지 않은 내용은 사라질 수 있습니다.";
+    if (!confirm("이 기기의 연결을 해제하면 이 기기에 저장된 사건 기록도 지워집니다. (구글 드라이브에 저장된 내용은 그대로 남습니다.)" + warn + "\n\n해제할까요?")) return;
+    try { Object.keys(localStorage).forEach(function (k) { if (/^sanjae-/.test(k)) localStorage.removeItem(k); }); } catch (e) {}
+    location.reload();
+  }
+
+  /* ---------- 휴대폰 연결 QR ---------- */
+  function showQr() {
+    if (!cfg.url) return;
+    css();
+    var link = location.origin + location.pathname + "#setup=" + encodeURIComponent(cfg.url);
+    var wrap = el("div", { id: "qrBox" });
+    var box = el("div", { "class": "agbox" }); wrap.appendChild(box);
+    box.appendChild(el("h1", null, "휴대폰 연결"));
+    box.appendChild(el("p", null, "휴대폰 카메라로 아래 QR을 찍어 열어 주세요. 열리면 접속 비밀번호만 입력하면 됩니다. 이 QR에는 비밀번호가 들어 있지 않습니다. 그 뒤 브라우저 메뉴에서 '홈 화면에 추가'(또는 '앱 설치')를 누르면 앱처럼 설치됩니다."));
+    try {
+      var q = window.qrcode(0, "L"); q.addData(link); q.make();
+      box.appendChild(el("img", { "class": "qr", alt: "휴대폰 연결 QR", src: q.createDataURL(5, 4) }));
+    } catch (e) { box.appendChild(el("div", { "class": "err" }, "QR을 만들지 못했습니다. 아래 링크를 복사해서 쓰세요.")); }
+    var cp = el("button", { type: "button", "class": "go" }, "링크 복사 (카카오톡 '나에게'로 보내기용)");
+    cp.onclick = function () {
+      (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(function () { cp.textContent = "복사했습니다"; }, function () { prompt("아래 링크를 복사하세요", link); });
+    };
+    box.appendChild(cp);
+    var cl = el("button", { type: "button", "class": "alt" }, "닫기"); cl.onclick = function () { wrap.remove(); }; box.appendChild(cl);
+    document.documentElement.appendChild(wrap);
   }
 
   /* ---------- 저장소(db) 대체 ---------- */
   var pending = 0, wver = 0;
-  function wrapErr(e) { var x = new Error((e && e.message) || "error"); x.code = (e && (e.code || e.status)) || "network"; return x; }
+  var queue = {}, waiters = [], flushTimer = null, flushing = false;
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+  function enqueue(id, op) {
+    return ready.then(function () {
+      pending++; wver++;
+      queue[id] = op;
+      var p = new Promise(function (res, rej) { waiters.push({ res: res, rej: rej }); });
+      clearTimeout(flushTimer); flushTimer = setTimeout(flush, 350);
+      return p;
+    });
+  }
+  function flush() {
+    if (flushing) { flushTimer = setTimeout(flush, 300); return; }
+    var ids = Object.keys(queue); if (!ids.length) return;
+    var ops = ids.map(function (id) { var o = queue[id]; return o.del ? { id: id, del: 1 } : { id: id, set: o.set }; });
+    var ws = waiters; queue = {}; waiters = []; flushing = true;
+    call({ a: "ops", ops: ops }).then(function () {
+      ws.forEach(function (w) { w.res(); });
+    }, function (e) {
+      ws.forEach(function (w) { w.rej(e); });
+    }).then(function () {
+      pending -= ws.length; wver++; flushing = false;
+      if (Object.keys(queue).length) flush();
+    });
+  }
   function docRef(id) {
     return {
-      set: function (obj) {
-        return ready.then(function () {
-          pending++; wver++;
-          return enc(obj).then(function (d) {
-            return sb.from(TABLE).upsert({ user_id: ctx.uid, id: id, data: d, updated_at: new Date().toISOString() }, { onConflict: "user_id,id" });
-          }).then(function (r) { if (r.error) throw wrapErr(r.error); }, function (e) { throw e && e.code ? e : wrapErr(e); })
-            .then(function (v) { pending--; wver++; return v; }, function (e) { pending--; wver++; throw e; });
-        });
-      },
-      "delete": function () {
-        return ready.then(function () {
-          pending++; wver++;
-          return sb.from(TABLE)["delete"]().eq("user_id", ctx.uid).eq("id", id).then(function (r) { if (r.error) throw wrapErr(r.error); })
-            .then(function (v) { pending--; wver++; return v; }, function (e) { pending--; wver++; throw e; });
-        });
-      }
+      set: function (obj) { return enqueue(id, { set: obj }); },
+      "delete": function () { return enqueue(id, { del: 1 }); }
     };
-  }
-  function fetchAll() {
-    var all = [];
-    function page(from) {
-      return sb.from(TABLE).select("id,data").order("id").range(from, from + 999).then(function (r) {
-        if (r.error) throw wrapErr(r.error);
-        all = all.concat(r.data || []);
-        if ((r.data || []).length >= 1000) return page(from + 1000);
-        return all;
-      });
-    }
-    return page(0);
   }
   function mkDoc(id, obj) { return { id: id, exists: true, data: function () { return obj; } }; }
 
@@ -249,24 +220,21 @@
         (function attempt(n) {
           if (n >= 6) return Promise.resolve();
           var v = wver;
-          if (pending > 0) return sleep(500).then(function () { return attempt(n + 1); });
-          return fetchAll().then(function (rows) {
+          if (pending > 0) return sleep(600).then(function () { return attempt(n + 1); });
+          return call({ a: "get" }).then(function (j) {
             if (v !== wver || pending > 0) return attempt(n + 1);
-            return Promise.all(rows.filter(function (r) { return r.id !== CHECK_ID; }).map(function (r) {
-              return dec(r.data).then(function (t) { return mkDoc(r.id, JSON.parse(t)); }, function () { return mkDoc(r.id, {}); });
-            })).then(function (docs) { cb({ metadata: { fromCache: false }, docs: docs }); });
+            var docs = Object.keys(j.docs || {}).map(function (id) { return mkDoc(id, j.docs[id] || {}); });
+            cb({ metadata: { fromCache: false }, docs: docs });
           });
-        })(0).then(null, function (e) { if (errCb) errCb(e && e.code ? e : wrapErr(e)); }).then(function () {
+        })(0).then(null, function (e) { if (errCb) errCb(e && e.code ? e : mkErr("network")); }).then(function () {
           running = false;
           if (again) { again = false; refresh(); }
         });
       }
       function soon() { clearTimeout(timer); timer = setTimeout(refresh, 400); }
+      window.__sanjaeRefresh = soon;
       refresh();
-      try {
-        sb.channel("sanjae-docs").on("postgres_changes", { event: "*", schema: "public", table: TABLE }, soon).subscribe();
-      } catch (e) {}
-      setInterval(function () { if (!document.hidden) refresh(); }, 45000);
+      setInterval(function () { if (!document.hidden) refresh(); }, 30000);
       document.addEventListener("visibilitychange", function () { if (!document.hidden) soon(); });
       window.addEventListener("online", soon);
       window.addEventListener("focus", soon);
@@ -274,36 +242,49 @@
   }
 
   var db = { collection: function () { return { doc: docRef, onSnapshot: onSnapshot }; } };
+  var mcp = {
+    callTool: function (server, name, args) {
+      return call({ a: "backup", title: args.title, text: args.textContent, parentId: args.parentId });
+    }
+  };
   window.claude = {
     use: function (name) {
       if (name === "db") return ready.then(function () { return db; });
-      if (name === "user") return ready.then(function () { return { id: function () { return Promise.resolve(ctx.uid); } }; });
+      if (name === "user") return ready.then(function () { return { id: function () { return Promise.resolve("me"); } }; });
+      if (name === "mcp") return ready.then(function () { return mcp; });
       return Promise.resolve(null);
     }
   };
 
   /* ---------- 시작 ---------- */
   function start() {
-    ensureGate(); render(function (box) { box.appendChild(el("p", null, "불러오는 중…")); });
-    sb.auth.getSession().then(function (r) {
-      var s = r && r.data && r.data.session;
-      if (!s) { showLogin(false); return; }
-      ctx.uid = s.user.id; afterAuth();
-    }, function () { showLogin(false); });
-    sb.auth.onAuthStateChange(function (ev) { if (ev === "SIGNED_OUT" && ctx.key) location.reload(); });
+    // 연결 링크(#setup=...)로 열면 주소를 저장하고 주소창에서 지움
+    try {
+      var m = /[#&]setup=([^&]+)/.exec(location.hash || "");
+      if (m) {
+        var u = decodeURIComponent(m[1]);
+        if (/^https:\/\/script\.google\.com\/macros\/s\/[^\s]+\/exec$/.test(u)) {
+          if (u !== cfg.url) { cfg.pw = ""; try { localStorage.removeItem(K_PW); } catch (e) {} }
+          cfg.url = u; localStorage.setItem(K_URL, u);
+        }
+        history.replaceState(null, "", location.pathname + location.search);
+      }
+    } catch (e) {}
+    if (cfg.url && cfg.pw) { isReady = true; readyResolve(); return; }
+    ensureGate();
+    if (!cfg.url) showUrl(); else showStatus();
   }
   start();
 
   document.addEventListener("DOMContentLoaded", function () {
     var info = document.getElementById("syncInfo");
     if (info) {
-      var b = el("button", { "class": "btn small", id: "btnLogout", type: "button" }, "로그아웃");
-      b.addEventListener("click", function () { logout(false); });
-      info.appendChild(b);
+      var q = el("button", { "class": "btn small", id: "btnQr", type: "button" }, "휴대폰 연결 (QR)");
+      q.addEventListener("click", showQr);
+      var b = el("button", { "class": "btn small", id: "btnLogout", type: "button" }, "이 기기 연결 해제");
+      b.addEventListener("click", logout);
+      info.appendChild(q); info.appendChild(b);
     }
-    var dv = document.getElementById("btnDriveBackup"); if (dv) dv.hidden = true;
-    var ds = document.getElementById("bkDriveState");
-    if (ds) ds.textContent = "사건 기록은 암호화되어 서버에 자동 동기화됩니다 · 이 백업 내용 복사는 별도 보관용입니다";
   });
 
   /* ---------- 앱 설치(PWA) ---------- */

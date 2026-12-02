@@ -7,7 +7,7 @@
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<script src="supabase.js"></script>
+<script src="qrcode.js"></script>
 <script src="shim.js"></script>
 </head><body>
 <title>산재 사건 진행 관리</title>
@@ -1789,7 +1789,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
       if (seen[id]) return;
       tasks.push(function () { return sync.col.doc(id)["delete"]().then(function () { delete sync.known[id]; delete sync.last[id]; }); });
     });
-    seq(tasks).then(function () { saveKnown(); setSyncState("동기화됨 " + nowHM()); }, function (e) { sync.err = (e && e.code) || "알 수 없음"; setSyncState("동기화 실패 · 이 기기에는 저장됨"); }).then(function () {
+    Promise.all(tasks.map(function (f) { return f(); })).then(function () { saveKnown(); setSyncState("동기화됨 " + nowHM()); }, function (e) { sync.err = (e && e.code) || "알 수 없음"; setSyncState("동기화 실패 · 이 기기에는 저장됨"); }).then(function () {
       sync.busy = false;
       if (sync.again) { sync.again = false; syncFlush(); }
     });
