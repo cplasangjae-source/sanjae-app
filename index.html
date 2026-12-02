@@ -1,0 +1,1988 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style><link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1d5fb8">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="산재관리">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script src="supabase.js"></script>
+<script src="shim.js"></script>
+</head><body>
+<title>산재 사건 진행 관리</title>
+
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* Layout: 왼쪽 사건 목록 + 오른쪽 사건 카드(접수 → 진행 확인 → 결과 → 휴업급여 → 장해급여 → 메모). 좁은 화면에서는 목록과 카드를 번갈아 표시 */
+:root {
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --surface-2: #f7f9fb;
+  --fg: #1a2330;
+  --muted: #5b6676;
+  --line: #dce1e8;
+  --accent: #1d5fb8;
+  --accent-soft: #e2ecfa;
+  --accent-fg: #ffffff;
+  --good: #1b7448;
+  --good-soft: #def3e7;
+  --warn: #8f5600;
+  --warn-soft: #fbeccb;
+  --bad: #a92f1d;
+  --bad-soft: #fadfda;
+  --font: "Noto Sans KR", system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12171e; --surface: #1b222c; --surface-2: #171d26; --fg: #e6eaf0; --muted: #98a3b3;
+    --line: #2d3644; --accent: #6aa5ee; --accent-soft: #1f3250; --accent-fg: #0e1622;
+    --good: #67cf97; --good-soft: #17352a; --warn: #f0bd62; --warn-soft: #3a2d12;
+    --bad: #f08c7c; --bad-soft: #3e1f1a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12171e; --surface: #1b222c; --surface-2: #171d26; --fg: #e6eaf0; --muted: #98a3b3;
+  --line: #2d3644; --accent: #6aa5ee; --accent-soft: #1f3250; --accent-fg: #0e1622;
+  --good: #67cf97; --good-soft: #17352a; --warn: #f0bd62; --warn-soft: #3a2d12;
+  --bad: #f08c7c; --bad-soft: #3e1f1a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.55;
+  padding-block: 0 32px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+.wrap { max-width: 1180px; margin: 0 auto; }
+
+/* header */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 0 14px; flex-wrap: wrap; }
+.top h1 { font-size: 1.3rem; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+.top .sub { color: var(--muted); font-size: .85rem; margin-top: 2px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 8px 14px; cursor: pointer; min-height: 40px; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 500; }
+.btn.danger { color: var(--bad); }
+.btn.small { min-height: 34px; padding: 4px 10px; font-size: .85rem; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.notice { background: var(--warn-soft); color: var(--warn); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: .9rem; }
+
+/* main grid */
+.app { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 16px; align-items: start; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.list-panel { padding: 12px; position: sticky; top: 8px; max-height: calc(100vh - 16px); display: flex; flex-direction: column; gap: 10px; }
+.search { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; background: var(--surface-2); min-height: 40px; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; }
+.chipbtn { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 3px 11px; font-size: .82rem; cursor: pointer; color: var(--muted); min-height: 30px; }
+.chipbtn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 500; }
+.cases { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.case-item { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 10px 12px; cursor: pointer; display: block; }
+.case-item:hover { border-color: var(--accent); }
+.case-item[aria-current="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.case-item .l1 { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.case-item .nm { font-weight: 700; overflow-wrap: anywhere; }
+.case-item .l2 { color: var(--muted); font-size: .82rem; margin-top: 2px; overflow-wrap: anywhere; }
+.badge { font-size: .74rem; padding: 1px 9px; border-radius: 999px; white-space: nowrap; font-weight: 500; }
+.b-wait { background: var(--warn-soft); color: var(--warn); }
+.b-ok { background: var(--accent-soft); color: var(--accent); }
+.b-sick { background: var(--good-soft); color: var(--good); }
+.b-dis { background: var(--good-soft); color: var(--good); }
+.b-no { background: var(--bad-soft); color: var(--bad); }
+.b-new { background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.empty { color: var(--muted); text-align: center; padding: 28px 12px; font-size: .92rem; }
+
+/* detail */
+.detail { padding: 18px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.dhead { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+.dhead h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+.saved { color: var(--muted); font-size: .8rem; }
+.back { display: none; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.steps li { font-size: .8rem; padding: 3px 11px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.steps li.done { background: var(--good-soft); color: var(--good); border-color: transparent; }
+.steps li.done::before { content: "✓ "; }
+.steps li.bad { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.sec { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.sec h3 { margin: 0; font-size: .95rem; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.sec h3 small { font-weight: 400; color: var(--muted); font-size: .8rem; }
+.sec.dim .fields { opacity: .55; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 12px; }
+.fld { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.fld.wide { grid-column: 1 / -1; }
+.fld > span { font-size: .78rem; color: var(--muted); letter-spacing: .02em; }
+.fld input[type="text"], .fld input[type="date"], .fld input[type="tel"], .fld input[type="password"], .fld textarea {
+  width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); min-height: 40px; min-width: 0;
+}
+.fld input:focus, .fld textarea:focus, .search:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.with-btn { display: flex; gap: 6px; }
+.with-btn input { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; max-width: 100%; }
+.seg label { padding: 8px 16px; cursor: pointer; border-right: 1px solid var(--line); background: var(--surface-2); color: var(--muted); min-height: 40px; display: flex; align-items: center; }
+.seg label:last-child { border-right: none; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg label:has(input:checked) { background: var(--accent); color: var(--accent-fg); font-weight: 500; }
+.seg label.no:has(input:checked) { background: var(--bad); color: var(--surface); }
+.seg label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 500; min-height: 36px; }
+.check input { width: 20px; height: 20px; accent-color: var(--accent); }
+.memo { min-height: 220px; resize: vertical; line-height: 1.7; }
+.foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: center; border-top: 1px solid var(--line); padding-top: 14px; }
+.confirm { background: var(--bad-soft); color: var(--bad); border-radius: 8px; padding: 8px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.placeholder { padding: 60px 20px; text-align: center; color: var(--muted); }
+
+/* 휴업급여 회차 */
+.rounds { display: flex; flex-direction: column; gap: 12px; }
+.round { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: var(--surface-2); display: flex; flex-direction: column; gap: 10px; }
+.round .periods { background: var(--surface); }
+.rhead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rhead strong { font-size: 1rem; }
+.rhead .grow { flex: 1; }
+.feebox { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+
+/* 화면 가리기 */
+.cover { position: fixed; inset: 0; z-index: 30; background: var(--bg); display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+.cover p { margin: 0 0 14px; color: var(--muted); }
+
+/* 최상위 폴더 */
+.folder.top > .fhead .ftoggle { font-size: 1rem; }
+.folder.top-wait > .fhead .ftoggle { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.folder.top-ok > .fhead .ftoggle { background: var(--good-soft); color: var(--good); border-color: transparent; }
+.folder.top-no > .fhead .ftoggle { background: var(--bad-soft); color: var(--bad); border-color: transparent; }
+.folder.top-appeal > .fhead .ftoggle { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.folder.top > .fhead .fcount { color: inherit; opacity: .8; }
+.folder.top-done > .fhead .ftoggle { background: var(--surface-2); color: var(--muted); }
+.folder.top-cok > .fhead .ftoggle { background: var(--good-soft); color: var(--good); border-color: transparent; }
+.folder.top-cno > .fhead .ftoggle { background: var(--surface-2); color: var(--muted); }
+.fitems.tops { margin-left: 6px; gap: 8px; }
+.folder.sub .ftoggle { font-weight: 500; }
+
+/* folders */
+.folder { list-style: none; }
+.fhead { display: flex; gap: 6px; align-items: center; }
+.ftoggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; cursor: pointer; min-height: 40px; font-weight: 700; }
+.ftoggle::before { content: "\25B8"; display: inline-block; color: var(--muted); transition: transform .15s; }
+.ftoggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+.fname { flex: 1; }
+.fcount { font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 400; font-size: .85rem; }
+.fitems { list-style: none; margin: 6px 0 4px 14px; padding: 0 0 0 8px; border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.fitems .empty { padding: 10px 8px; text-align: left; }
+
+/* 접이식 섹션 */
+.sec { scroll-margin-top: 56px; }
+.sec > h3.shead { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.chev::before { content: "\25B8"; display: inline-block; color: var(--muted); transition: transform .15s; }
+.sec:not(.collapsed) > h3 .chev::before, .round:not(.collapsed) > .rhead .chev::before { transform: rotate(90deg); }
+.ssum, .rsum { color: var(--muted); font-weight: 400; font-size: .82rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sec:not(.collapsed) .ssum, .round:not(.collapsed) .rsum { display: none; }
+.sec.collapsed > :not(h3), .round.collapsed > :not(.rhead) { display: none; }
+.sec.collapsed > h3 small { display: none; }
+.round[data-round] > .rhead { cursor: pointer; user-select: none; }
+.round > .rhead .rsum { flex: 1; }
+.jump { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--surface); display: flex; gap: 6px; align-items: center; overflow-x: auto; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.jump .grow { flex: 1; }
+.jchip { border: 1px solid var(--line); background: var(--surface-2); border-radius: 999px; padding: 3px 12px; font-size: .82rem; cursor: pointer; white-space: nowrap; min-height: 32px; }
+.jchip.ghost { background: transparent; color: var(--muted); }
+.subhead { font-size: .82rem; color: var(--muted); letter-spacing: .02em; margin-top: 4px; }
+.more { border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; }
+.more summary { cursor: pointer; color: var(--muted); }
+.more[open] summary { margin-bottom: 10px; }
+.folder.sub.is-empty .ftoggle { opacity: .6; }
+.btn.warn { border-color: var(--bad); color: var(--bad); font-weight: 500; }
+.bkflag { font-weight: 400; font-size: .82rem; }
+.tabs { flex-wrap: nowrap; overflow-x: auto; }
+.tab { white-space: nowrap; }
+@media (max-width: 860px) { .tab { padding: 10px 10px; } .notice { padding: 8px 12px; font-size: .85rem; } }
+
+/* 알림 */
+.alertbar { background: var(--warn-soft); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 8px; }
+.alertbar.hot { background: var(--bad-soft); border-color: var(--bad); }
+.alertbar .ahead strong { color: var(--warn); }
+.alertbar.hot .ahead strong { color: var(--bad); }
+.ahead { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.ahead .grow { flex: 1; }
+.note.hot { border-color: var(--bad); }
+.nact { display: flex; flex-direction: column; gap: 6px; }
+.bgs { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+
+.est { background: var(--accent-soft); color: var(--accent); border-radius: 8px; padding: 8px 12px; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.est:empty { display: none; }
+
+/* tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; flex-wrap: wrap; }
+.tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 10px 14px; cursor: pointer; color: var(--muted); min-height: 44px; margin-bottom: -1px; }
+.tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 500; }
+
+/* 요양기간 */
+.periods { display: flex; flex-direction: column; gap: 8px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.phead { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.phead small { color: var(--muted); }
+#periodList { display: flex; flex-direction: column; gap: 8px; }
+.prow { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.prow .fld { flex: 1 1 150px; }
+.pdays { min-width: 64px; padding-bottom: 10px; font-variant-numeric: tabular-nums; color: var(--muted); }
+
+/* 특이사항·보완요청 */
+.fld select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface-2); min-height: 40px; }
+.fld select:focus { border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.noteform { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.noteform .fld.grow { flex: 1 1 220px; }
+.notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.note { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--surface); }
+.note.done .ntext { text-decoration: line-through; color: var(--muted); }
+.nbody { flex: 1; min-width: 0; }
+.nmeta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: .82rem; }
+.ntext { overflow-wrap: anywhere; margin-top: 3px; white-space: pre-wrap; }
+.due { color: var(--muted); }
+.due.soon { color: var(--warn); font-weight: 500; }
+.due.over { color: var(--bad); font-weight: 700; }
+.linkbtn { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; text-decoration: underline; font-weight: 500; }
+
+/* dashboard */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.tile .num { font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.tile .lbl { color: var(--muted); font-size: .82rem; }
+.tile.alert .num { color: var(--bad); }
+.dashbox { padding: 14px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.dashbox h2 { margin: 0; font-size: 1rem; }
+
+/* backup */
+.backup { padding: 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
+.backup textarea { width: 100%; min-height: 140px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--surface-2); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .78rem; }
+.backup p { margin: 0; color: var(--muted); font-size: .88rem; }
+
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: .88rem; z-index: 20; }
+
+@media (max-width: 860px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .list-panel { position: static; max-height: none; }
+  .app.show-detail .list-panel { display: none; }
+  .app:not(.show-detail) .detail-panel { display: none; }
+  .back { display: inline-flex; }
+  .detail { padding: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap" id="wrap">
+  <header class="top">
+    <div>
+      <h1>산재 사건 진행 관리</h1>
+      <div class="sub">접수부터 휴업급여·장해급여까지, 사건별로 기록합니다. <button type="button" class="linkbtn saved" id="syncState" title="눌러서 동기화 점검"></button></div>
+    </div>
+    <div class="row">
+      <button class="btn" id="btnInstall" type="button" hidden>PC 앱으로 설치</button>
+      <button class="btn" id="btnCover" type="button">화면 가리기</button>
+      <button class="btn" id="btnBackup" type="button">백업·복원<span id="bkFlag" class="bkflag"></span></button>
+      <button class="btn primary" id="btnNew" type="button">+ 새 사건</button>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="화면 선택">
+    <button type="button" class="tab" id="tabCases" data-tab="cases" aria-selected="true">사건 목록</button>
+    <button type="button" class="tab" id="tabDash" data-tab="dash" aria-selected="false">대시보드</button>
+    <button type="button" class="tab" id="tabTodo" data-tab="todo" aria-selected="false">할 일</button>
+  </nav>
+
+  <section id="alertBar" class="alertbar" hidden aria-live="polite" aria-label="지금 확인할 일"></section>
+
+  <div id="storageWarn" class="notice" hidden>이 화면에서는 기록을 저장하지 못합니다. 입력한 내용은 창을 닫으면 사라지니, 백업·복원에서 내용을 복사해 두세요.</div>
+  <div id="syncInfo" class="notice" hidden>
+    <span id="syncInfoTxt"></span>
+    <button class="btn small" id="btnSyncNow" type="button">전체 다시 올리기</button>
+  </div>
+  <div id="sampleNote" class="notice" hidden>
+    <span id="sampleTxt"></span>
+    <button class="btn small" id="btnClearSamples" type="button">예시 지우기</button>
+  </div>
+
+  <section id="backupPanel" class="panel backup" hidden aria-label="백업과 복원">
+    <p>이 기록은 지금 쓰는 기기의 브라우저에만 저장됩니다. 기기를 바꾸거나 브라우저 데이터를 지우기 전에, 아래 내용을 복사해서 메모장 등에 보관하세요. 복원할 때는 보관한 내용을 붙여넣고 불러오면 됩니다.</p>
+    <label class="check"><input type="checkbox" id="bkRrn"> 주민등록번호 포함 (체크하지 않으면 백업에서 빠집니다)</label>
+    <textarea id="backupText" aria-label="백업 내용" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="btn" id="btnCopyBackup" type="button">내용 복사</button>
+      <button class="btn" id="btnDriveBackup" type="button">구글 드라이브에 백업</button>
+      <span class="saved" id="bkDriveState">매일 한 번 자동 백업 · 주민등록번호는 제외하고 저장됩니다</span>
+      <button class="btn" id="btnRestore" type="button">붙여넣은 내용으로 복원</button>
+      <button class="btn" id="btnCloseBackup" type="button">닫기</button>
+    </div>
+    <div id="restoreConfirm" class="confirm" hidden>
+      <span id="restoreMsg"></span>
+      <button class="btn small danger" id="btnRestoreYes" type="button">덮어쓰기</button>
+      <button class="btn small" id="btnRestoreNo" type="button">취소</button>
+    </div>
+  </section>
+
+  <main class="app" id="app">
+    <aside class="panel list-panel" aria-label="사건 목록">
+      <input class="search" id="search" type="search" placeholder="전체 사건에서 검색 (이름, 지사, 담당자)" aria-label="사건 검색">
+      <ul class="cases" id="cases"></ul>
+    </aside>
+
+    <section class="panel detail-panel" id="detailPanel" aria-label="사건 카드"></section>
+  </main>
+
+  <section id="todo" hidden aria-label="할 일">
+    <div class="panel dashbox">
+      <h2>급하게 해야 할 일 추가</h2>
+      <div class="saved">사건과 상관없이 센터장님·대표님 지시처럼 놓치면 안 되는 일을 적어 두세요. 기한이 가깝거나 긴급 표시한 일은 맨 위 알림에도 뜹니다.</div>
+      <div class="noteform">
+        <label class="fld grow"><span>해야 할 일</span><textarea id="todoText" rows="2" placeholder="예: 월간 실적 보고서 제출 (Ctrl+Enter로 추가)"></textarea></label>
+        <label class="fld"><span>지시한 사람</span><input type="text" id="todoFrom" list="dlFrom" autocomplete="off" placeholder="예: 센터장님"></label>
+        <label class="fld"><span>기한</span><input type="date" id="todoDue"></label>
+        <label class="check"><input type="checkbox" id="todoUrgent"> 긴급</label>
+        <button type="button" class="btn primary" data-addtodo="1">추가</button>
+      </div>
+    </div>
+    <div class="panel dashbox">
+      <div class="filters" id="todoFilters" role="group" aria-label="할 일 필터"></div>
+      <ul class="notes" id="todoList"></ul>
+    </div>
+  </section>
+
+  <section id="dash" hidden aria-label="특이사항·보완요청 대시보드">
+    <div class="filters" id="dashScope" role="group" aria-label="표시할 사건 범위" style="margin-bottom:12px"></div>
+    <div class="tiles" id="dashTiles"></div>
+    <div class="panel dashbox"><h2>특이사항·보완요청 추가</h2><div id="dashForm"></div></div>
+    <div class="panel dashbox">
+      <div class="filters" id="dashFilters" role="group" aria-label="항목 필터"></div>
+      <ul class="notes" id="dashList"></ul>
+    </div>
+    <div class="panel dashbox"><h2>수임료 미정산 청구 <small style="font-weight:400;color:var(--muted)">청구는 했지만 수임료 정산 완료가 체크되지 않은 회차</small></h2><ul class="notes" id="feeList"></ul></div>
+  </section>
+</div>
+
+<datalist id="dlBranch"></datalist>
+<datalist id="dlFrom"></datalist>
+<datalist id="dlHospital"></datalist>
+<div class="cover" id="cover" hidden><div><p>화면을 가렸습니다. 5분 동안 입력이 없을 때도 자동으로 가려집니다.</p><button class="btn primary" id="btnUncover" type="button">다시 보기</button></div></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+(function () {
+  var KEY = "sanjae-cases-v1";
+  var cases = [];
+  var selId = null;
+  var filter = "all";
+  var query = "";
+  var view = "cases";
+  var dashFilter = "open";
+  var closed = { "top:ok": true, "top:no": true, "top:done": true };
+  var dashScope = "active";
+  var todos = [];
+  var todoFilter = "open";
+  var TKEY = "sanjae-todos-v1";
+  var CATS = ["소음성난청", "근골격계질환", "폐질환", "유족사건"];
+  var EXAM_CATS = ["소음성난청", "근골격계질환", "폐질환"];
+  var EXAM_HINT = { "소음성난청": "예: 순음청력검사 결과, 좌·우 청력 수치", "근골격계질환": "예: 영상검사(MRI 등) 소견, 진찰 소견", "폐질환": "예: 폐기능검사, 흉부 영상 소견" };
+  var storageOk = true;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function uid() { return "c-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+  function today() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1).padStart(2, "0");
+    var day = String(d.getDate()).padStart(2, "0");
+    return d.getFullYear() + "-" + m + "-" + day;
+  }
+  function fmtDate(s) { return s ? s.replace(/-/g, ".") : ""; }
+  function fmtNum(s) { var d = String(s || "").replace(/\D/g, ""); return d ? Number(d).toLocaleString("en-US") : ""; }
+  function D(s) { return Date.parse(s + "T00:00:00Z"); }
+  function dayDiff(a, b) { return Math.round((D(a) - D(b)) / 864e5); }
+  function contact() { return { branch: "", name: "", phone: "" }; }
+  function claimBlock() { return { claimed: false, date: "", branch: "", name: "", phone: "", feeDone: false, feeDate: "", feeAmount: "" }; }
+  function finalDone(c) {
+    if (c.cat === "유족사건") { var s = c.surv; return !!s.bereaved.feeDone && (!s.funeral.claimed || !!s.funeral.feeDone); }
+    return !!c.dis.feeDone;
+  }
+  function appealDeadline(c) {
+    return c.appeal.baseDate ? new Date(D(c.appeal.baseDate) + 90 * 864e5).toISOString().slice(0, 10) : "";
+  }
+  function appealLevel(c) {
+    if (scopeOf(c) !== "appeal" || c.appeal.filedDate) return null;
+    var dl = appealDeadline(c); if (!dl) return null;
+    var d = dayDiff(dl, today());
+    if (d < 0) return { k: "over", label: "청구기한 " + (-d) + "일 지남", w: 0 };
+    if (d === 0) return { k: "today", label: "청구기한 오늘", w: 1 };
+    if (d <= 7) return { k: "soon", label: "청구기한 D-" + d, w: d <= 3 ? 2 : 3 };
+    return null;
+  }
+  function newRound() { return { claimed: false, date: "", branch: "", name: "", phone: "", periods: [], feeDone: false, feeDate: "", feeAmount: "" }; }
+  function normRound(r) {
+    var o = Object.assign(newRound(), r || {});
+    o.claimed = !!o.claimed; o.feeDone = !!o.feeDone; o.feeAmount = fmtNum(o.feeAmount);
+    o.periods = (Array.isArray(o.periods) ? o.periods : []).map(function (p) { return { start: p.start || "", end: p.end || "" }; });
+    return o;
+  }
+  function sickCount(c) { return c.sick.rounds.filter(function (r) { return r.claimed; }).length; }
+  function rateText(c) { return c.feeRate ? "약정 비율 " + c.feeRate + "%" + (c.feeNote ? " (" + c.feeNote + ")" : "") : "약정 비율 미입력"; }
+  function digits(s) { return parseInt(String(s || "").replace(/\D/g, ""), 10) || 0; }
+  function won(n) { return n.toLocaleString("ko-KR") + "원"; }
+  function rateNum(c) { var r = parseFloat(String(c.feeRate || "").replace(/[^0-9.]/g, "")); return isNaN(r) ? 0 : r; }
+  function periodDays(r) {
+    var t = 0;
+    r.periods.forEach(function (p) { if (p.start && p.end && p.end >= p.start) t += dayDiff(p.end, p.start) + 1; });
+    return t;
+  }
+  function sickTotalDays(c) { return c.sick.rounds.reduce(function (a, r) { return a + periodDays(r); }, 0); }
+  function roundEst(c, r) {
+    var avg = digits(c.avgWage), days = periodDays(r), tot = sickTotalDays(c);
+    var pay = (avg && tot > 3) ? Math.round(avg * 0.7 * days) : 0;
+    return { days: days, pay: pay, fee: Math.round(pay * rateNum(c) / 100), notPaid: tot > 0 && tot <= 3 };
+  }
+  var GRADES = { 1: [329, 1474], 2: [291, 1309], 3: [257, 1155], 4: [224, 1012], 5: [193, 869], 6: [164, 737], 7: [138, 616], 8: [0, 495], 9: [0, 385], 10: [0, 297], 11: [0, 220], 12: [0, 154], 13: [0, 99], 14: [0, 55] };
+  function disEst(c) {
+    var g = GRADES[parseInt(c.dis.grade, 10)];
+    if (!g) return null;
+    var avg = digits(c.avgWage), lump = Math.round(avg * g[1]);
+    return { lumpDays: g[1], penDays: g[0], lump: lump, pen: g[0] ? Math.round(avg * g[0]) : 0, fee: Math.round(lump * rateNum(c) / 100) };
+  }
+  function gradeFields() {
+    var opts = '<option value="">선택</option>';
+    for (var g = 1; g <= 14; g++) opts += '<option value="' + g + '">제' + g + '급</option>';
+    return '<div class="fields"><label class="fld"><span>장해등급</span><select id="disGrade" data-f="dis.grade">' + opts + '</select></label></div><div class="est" id="disEst"></div>';
+  }
+  function blank() {
+    var now = Date.now();
+    return {
+      id: uid(), name: "", rrn: "", tel: "", job: "", jobHistory: "", accident: "", received: "", branch: "", hospital: "", dx: "", cat: "",
+      prog: contact(), result: "", notes: [], exams: [], feeRate: "", feeNote: "", avgWage: "",
+      sick: { rounds: [] },
+      dis: { claimed: false, date: "", branch: "", name: "", phone: "", feeDone: false, feeDate: "", feeAmount: "", grade: "" },
+      denyFee: { feeDone: false, feeDate: "", feeAmount: "" },
+      committee: { filed: false, filedDate: "", date: "" },
+      appeal: { on: false, stage: "심사청구", baseDate: "", filedDate: "", out: "" },
+      surv: { family: "", bereaved: claimBlock(), funeral: claimBlock() },
+      memo: "", sample: false, created: now, updated: now
+    };
+  }
+  function normalize(c) {
+    var b = blank();
+    var o = {};
+    for (var k in b) o[k] = (c && c[k] != null) ? c[k] : b[k];
+    ["prog", "dis", "denyFee", "committee", "appeal"].forEach(function (k) {
+      o[k] = Object.assign({}, b[k], (c && c[k]) || {});
+    });
+    var lg = c && c.sick, rounds = lg && Array.isArray(lg.rounds) ? lg.rounds : null;
+    if (!rounds) {
+      rounds = [];
+      var care = c && c.care;
+      var hasCare = care && (care.start || care.end);
+      if (lg && (lg.claimed || lg.date || lg.branch || lg.name || lg.phone || (lg.periods && lg.periods.length)) || hasCare) {
+        var r0 = { claimed: !!(lg && lg.claimed), date: (lg && lg.date) || "", branch: (lg && lg.branch) || "", name: (lg && lg.name) || "", phone: (lg && lg.phone) || "", periods: (lg && lg.periods) || [] };
+        if (!r0.periods.length && hasCare) r0.periods = [{ start: care.start || "", end: care.end || "" }];
+        rounds = [r0];
+      }
+    }
+    o.sick = { rounds: rounds.map(normRound) };
+    o.dis.feeAmount = fmtNum(o.dis.feeAmount);
+    o.avgWage = fmtNum(o.avgWage);
+    var sv = (c && c.surv) || {};
+    o.surv = { family: sv.family || "", bereaved: Object.assign(claimBlock(), sv.bereaved || {}), funeral: Object.assign(claimBlock(), sv.funeral || {}) };
+    o.surv.bereaved.feeAmount = fmtNum(o.surv.bereaved.feeAmount);
+    o.surv.funeral.feeAmount = fmtNum(o.surv.funeral.feeAmount);
+    if (!Array.isArray(o.exams)) o.exams = [];
+    o.exams = o.exams.map(function (e) { return { date: e.date || "", hospital: e.hospital || "", result: e.result || "" }; });
+    if (!Array.isArray(o.notes)) o.notes = [];
+    o.notes = o.notes.map(function (n) {
+      return { id: n.id || uid(), type: n.type === "특이사항" || n.type === "진행메모" ? n.type : "보완요청", content: n.content || "", date: n.date || "", due: n.due || "", done: !!n.done, urgent: !!n.urgent };
+    });
+    if (typeof o.memo === "string" && o.memo.trim()) {
+      o.notes.push({ id: uid(), type: "진행메모", content: o.memo.trim(), date: new Date(o.created || Date.now()).toISOString().slice(0, 10), due: "", done: false });
+    }
+    o.memo = "";
+    if (!o.id) o.id = uid();
+    return o;
+  }
+
+  /* ---------- storage ---------- */
+  function load() {
+    try {
+      var raw = localStorage.getItem(KEY);
+      if (raw) {
+        var a = JSON.parse(raw);
+        if (Array.isArray(a)) return a.map(normalize);
+      } else {
+        return null;
+      }
+    } catch (e) { storageOk = false; }
+    return null;
+  }
+  function normTodo(t) {
+    return { id: t.id || uid(), text: t.text || "", from: t.from || "", due: t.due || "", urgent: !!t.urgent, done: !!t.done, created: t.created || Date.now(), doneDate: t.doneDate || "", sample: !!t.sample, upd: t.upd || 0 };
+  }
+  function loadTodos() {
+    try {
+      var raw = localStorage.getItem(TKEY);
+      if (raw) { var a = JSON.parse(raw); if (Array.isArray(a)) return a.map(normTodo); }
+    } catch (e) { storageOk = false; }
+    return null;
+  }
+  function persistTodos() {
+    stampTodos();
+    syncPush();
+    try { localStorage.setItem(TKEY, JSON.stringify(todos)); }
+    catch (e) { storageOk = false; $("storageWarn").hidden = false; }
+  }
+  function seedTodos() {
+    var d = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+    return [
+      normTodo({ text: "월간 실적 보고서 제출 (예시)", from: "센터장님", due: d, urgent: true, sample: true }),
+      normTodo({ text: "신규 접수 현황 정리해서 보고 (예시)", from: "대표님", due: "", urgent: false, sample: true })
+    ];
+  }
+  function persist() {
+    syncPush();
+    try { localStorage.setItem(KEY, JSON.stringify(cases)); }
+    catch (e) { storageOk = false; $("storageWarn").hidden = false; }
+  }
+  function seed() {
+    var a = blank();
+    a.name = "예시) 김철수"; a.received = "2026-10-12"; a.branch = "서울강남지사"; a.hospital = "예시병원";
+    a.prog = { branch: "서울강남지사", name: "이영희 조사관", phone: "02-0000-0001" };
+    a.result = "ok"; a.dx = "요추 염좌 (예시)"; a.cat = "근골격계질환";
+    a.feeRate = "10"; a.feeNote = "휴업급여·장해급여 공통 (예시)";
+    a.sick = { rounds: [
+      normRound({ periods: [{ start: "2026-10-12", end: "2026-11-11" }], claimed: true, date: "2026-11-20", branch: "서울강남지사", name: "박민수 주임", phone: "02-0000-0002", feeDone: true, feeDate: "2026-11-30", feeAmount: "300000" }),
+      normRound({ periods: [{ start: "2026-11-12", end: "2026-12-11" }], claimed: true, date: "2026-12-01", branch: "서울관악지사", name: "정수연 주임", phone: "02-0000-0004" })
+    ] };
+    a.memo = "[2026.10.12] 접수. 특별진찰 병원 의뢰.\n[2026.11.05] 승인 통보 확인.\n[2026.11.20] 휴업급여 청구서 제출.";
+    a.notes = [{ id: uid(), type: "특이사항", content: "요양기간 연장 신청 예정 (예시)", date: "2026-11-28", due: "", done: false }];
+    a.sample = true;
+    var b = blank();
+    b.name = "예시) 박영수"; b.cat = "소음성난청"; b.feeRate = "12"; b.received = "2026-11-24"; b.branch = "인천지사"; b.hospital = "예시병원";
+    b.prog = { branch: "인천지사", name: "최지훈 조사관", phone: "032-000-0003" };
+    b.memo = "[2026.11.24] 접수. 담당자 확인 완료, 결과 대기 중.";
+    b.notes = [
+      { id: uid(), type: "보완요청", content: "진단서 보완 제출 요청 (예시)", date: "2026-11-26", due: "2026-12-05", done: false },
+      { id: uid(), type: "보완요청", content: "작업 내용 확인서 추가 요청 (예시)", date: "2026-11-25", due: "2026-12-01", done: false }
+    ];
+    b.sample = true;
+    return [a, b].map(normalize);
+  }
+
+  /* ---------- derived ---------- */
+  function scopeOf(c) {
+    if (c.result === "ok") return finalDone(c) ? "cok" : "ok";
+    if (c.result === "no") return (c.appeal.on && c.appeal.out !== "기각" && c.appeal.out !== "취하") ? "appeal" : "cno";
+    return "wait";
+  }
+  function isLive(c) { var k = scopeOf(c); return k === "wait" || k === "ok" || k === "appeal"; }
+  var SCOPE_MSG = {
+    appeal: "불복 진행 사건 폴더로 옮겼습니다.",
+    wait: "진행 중 사건 폴더로 옮겼습니다.", ok: "승인 난 사건 폴더로 옮겼습니다.", no: "부지급 사건 폴더로 옮겼습니다.",
+    cok: "종결 사건 > 승인 종결 폴더로 옮겼습니다.", cno: "종결 사건 > 부지급 종결 폴더로 옮겼습니다."
+  };
+  function inDashScope(c) {
+    var k = scopeOf(c);
+    if (dashScope === "active") return k === "wait" || k === "ok" || k === "appeal";
+    if (dashScope === "done") return k === "cok" || k === "cno";
+    return k === dashScope;
+  }
+  function stage(c) {
+    var sc = scopeOf(c);
+    if (sc === "cok") return { key: "cok", label: "승인 종결", cls: "b-sick" };
+    if (sc === "cno") return { key: "cno", label: "부지급 종결", cls: "b-new" };
+    if (sc === "appeal") return { key: "appeal", label: "불복 · " + c.appeal.stage + (c.appeal.filedDate ? " 제출" : " 준비"), cls: "b-wait" };
+    if (c.cat === "유족사건") {
+      if (c.surv.bereaved.claimed) return { key: "dis", label: "유족급여 청구", cls: "b-dis" };
+      if (c.surv.funeral.claimed) return { key: "sick", label: "장례비 청구", cls: "b-sick" };
+      return c.result === "ok" ? { key: "ok", label: "승인 · 청구 전", cls: "b-ok" } : c.result === "no" ? { key: "no", label: "부지급", cls: "b-no" } : { key: "wait", label: "결과 대기", cls: "b-wait" };
+    }
+    if (c.dis.claimed) return { key: "dis", label: "장해급여 청구", cls: "b-dis" };
+    if (sickCount(c)) return { key: "sick", label: "휴업급여 " + sickCount(c) + "회 청구", cls: "b-sick" };
+    if (c.result === "ok") return { key: "ok", label: "승인 · 청구 전", cls: "b-ok" };
+    if (c.result === "no") return { key: "no", label: "부지급", cls: "b-no" };
+    if (!c.prog.name && !c.prog.phone) return { key: "wait", label: "담당자 확인 전", cls: "b-new" };
+    return { key: "wait", label: "결과 대기", cls: "b-wait" };
+  }
+  function matches(c) {
+    if (!query) return true;
+    var hay = [c.name, c.cat, c.dx, c.job, c.jobHistory, c.branch, c.hospital, c.prog.branch, c.prog.name, c.sick.rounds.map(function (r) { return r.branch + " " + r.name; }).join(" "), c.dis.branch, c.dis.name, c.memo, c.exams.map(function (e) { return e.result; }).join(" "), c.notes.map(function (n) { return n.content; }).join(" ")].join(" ").toLowerCase();
+    return hay.indexOf(query.toLowerCase()) !== -1;
+  }
+
+  /* ---------- list ---------- */
+  function caseItem(c) {
+    var s = stage(c);
+    var al = caseAlert(c);
+    var sub = [c.dx, c.branch, c.received ? fmtDate(c.received) + " 접수" : "", c.feeRate ? "약정 " + c.feeRate + "%" : ""].filter(Boolean).join(" · ");
+    return '<li><button type="button" class="case-item" data-id="' + esc(c.id) + '"' + (c.id === selId ? ' aria-current="true"' : "") + ">" +
+      '<div class="l1"><span class="nm">' + esc(c.name || "(이름 없음)") + '</span><span class="bgs">' + (al.n ? '<span class="badge ' + (al.hot ? "b-no" : "b-wait") + '">할 일 ' + al.n + "</span>" : "") + '<span class="badge ' + s.cls + '">' + s.label + "</span></span></div>" +
+      '<div class="l2">' + esc(sub || "접수 정보를 입력하세요") + "</div></button></li>";
+  }
+  var TOPS = [["wait", "진행 중 사건"], ["ok", "승인 난 사건"], ["appeal", "불복 진행 사건"]];
+  var DONE_TOPS = [["cok", "승인 종결"], ["cno", "부지급 종결"]];
+  function openCaseFolders(c) {
+    var k = scopeOf(c);
+    closed["top:" + k] = false;
+    if (k === "cok" || k === "cno") closed["top:done"] = false;
+    closed["cat:" + k + ":" + (c.cat || "미분류")] = false;
+  }
+  function renderList() {
+    var list = cases.filter(matches).sort(function (a, b) { return b.updated - a.updated; });
+    var groups = CATS.concat(["미분류"]);
+    function topHTML(t) {
+      var k = t[0];
+      var inTop = cases.filter(function (c) { return scopeOf(c) === k; });
+      var hits = list.filter(function (c) { return scopeOf(c) === k; });
+      var topOpen = query ? hits.length > 0 : ((k === "wait" || inTop.length > 0) && !closed["top:" + k]);
+      var inner = "";
+      if (topOpen) {
+        inner = groups.map(function (g) {
+          var tot = inTop.filter(function (c) { return (c.cat || "미분류") === g; }).length;
+          if (!tot && g === "미분류") return "";
+          var items = hits.filter(function (c) { return (c.cat || "미분류") === g; });
+          if (query && !items.length) return "";
+          var key = "cat:" + k + ":" + g;
+          var isOpen = query ? true : (tot > 0 && !closed[key]);
+          var body = items.length ? items.map(caseItem).join("") : '<li class="empty">사건이 없습니다.</li>';
+          return '<li class="folder sub' + (tot ? "" : " is-empty") + '"><div class="fhead"><button type="button" class="ftoggle" data-folder="' + key + '" aria-expanded="' + isOpen + '">' +
+            '<span class="fname">' + g + '</span><span class="fcount">' + (items.length === tot ? tot : items.length + " / " + tot) + "</span></button>" +
+            (k === "wait" ? '<button type="button" class="btn small" data-newin="' + g + '" aria-label="' + g + ' 폴더에 새 사건 추가">+ 추가</button>' : "") + "</div>" +
+            (isOpen ? '<ul class="fitems">' + body + "</ul>" : "") + "</li>";
+        }).join("");
+        if (!inner) inner = '<li class="empty">사건이 없습니다.</li>';
+      }
+      return '<li class="folder top top-' + k + '"><div class="fhead"><button type="button" class="ftoggle" data-folder="top:' + k + '" aria-expanded="' + topOpen + '">' +
+        '<span class="fname">' + t[1] + '</span><span class="fcount">' + (hits.length === inTop.length ? inTop.length : hits.length + " / " + inTop.length) + "</span></button></div>" +
+        (topOpen ? '<ul class="fitems tops">' + inner + "</ul>" : "") + "</li>";
+    }
+    var isDone = function (c) { var k = scopeOf(c); return k === "cok" || k === "cno"; };
+    var doneAll = cases.filter(isDone).length, doneHits = list.filter(isDone).length;
+    var doneOpen = query ? doneHits > 0 : !closed["top:done"];
+    var doneHTML = '<li class="folder top top-done"><div class="fhead"><button type="button" class="ftoggle" data-folder="top:done" aria-expanded="' + doneOpen + '">' +
+      '<span class="fname">종결 사건</span><span class="fcount">' + (doneHits === doneAll ? doneAll : doneHits + " / " + doneAll) + "</span></button></div>" +
+      (doneOpen ? '<ul class="fitems tops">' + DONE_TOPS.map(topHTML).join("") + "</ul>" : "") + "</li>";
+    $("cases").innerHTML = TOPS.map(topHTML).join("") + doneHTML;
+    var openReq = 0;
+    cases.forEach(function (c) { if (!isLive(c)) return; c.notes.forEach(function (x) { if (!x.done && x.type === "보완요청") openReq++; }); });
+    $("tabDash").textContent = "대시보드" + (openReq ? " · " + openReq : "");
+    $("tabDash").title = openReq ? "미처리 보완요청 " + openReq + "건" : "";
+    renderAlerts();
+    if (typeof renderBackupFlag === "function") renderBackupFlag();
+    if (view === "dash") renderDash();
+    var n = cases.filter(function (c) { return c.sample; }).length + todos.filter(function (t) { return t.sample; }).length;
+    $("sampleNote").hidden = !n;
+    $("sampleTxt").textContent = "예시 " + n + "건 포함 · 익힌 뒤 지우세요.";
+    var bl = {}, hl = {};
+    cases.forEach(function (c) {
+      [c.branch, c.prog.branch, c.dis.branch].concat(c.sick.rounds.map(function (r) { return r.branch; })).forEach(function (v) { if (v) bl[v] = 1; });
+      if (c.hospital) hl[c.hospital] = 1;
+    });
+    $("dlBranch").innerHTML = Object.keys(bl).map(function (v) { return '<option value="' + esc(v) + '">'; }).join("");
+    $("dlHospital").innerHTML = Object.keys(hl).map(function (v) { return '<option value="' + esc(v) + '">'; }).join("");
+  }
+
+  /* ---------- detail ---------- */
+  function contactFields(p) {
+    return '<div class="fields">' +
+      '<label class="fld"><span>관할 지사</span><input type="text" id="' + p + 'Branch" data-f="' + p + '.branch" list="dlBranch" autocomplete="off"></label>' +
+      '<label class="fld"><span>담당자 이름</span><input type="text" id="' + p + 'Name" data-f="' + p + '.name" autocomplete="off"></label>' +
+      '<div class="fld"><span>담당자 연락처</span><div class="with-btn">' +
+      '<input type="tel" id="' + p + 'Phone" data-f="' + p + '.phone" inputmode="tel" autocomplete="off" aria-label="담당자 연락처">' +
+      '<button type="button" class="btn small" data-copy="' + p + 'Phone">복사</button></div></div></div>';
+  }
+  function claimFields(p, label) {
+    return '<label class="check"><input type="checkbox" id="' + p + 'Claimed" data-f="' + p + '.claimed"> ' + label + ' 청구함</label>' +
+      '<div class="fields"><div class="fld"><span>청구일</span><div class="with-btn">' +
+      '<input type="date" id="' + p + 'Date" data-f="' + p + '.date" aria-label="' + label + ' 청구일">' +
+      '<button type="button" class="btn small" data-today="' + p + 'Date">오늘</button></div></div></div>' +
+      contactFields(p);
+  }
+  function feeFields(p) {
+    return '<div class="feebox"><label class="check"><input type="checkbox" id="' + p + 'FeeDone" data-f="' + p + '.feeDone"> 수임료 정산 완료</label>' +
+      '<div class="fields"><div class="fld"><span>정산일</span><div class="with-btn"><input type="date" id="' + p + 'FeeDate" data-f="' + p + '.feeDate" aria-label="정산일">' +
+      '<button type="button" class="btn small" data-today="' + p + 'FeeDate">오늘</button></div></div>' +
+      '<label class="fld"><span>정산 금액(원)</span><input type="text" id="' + p + 'FeeAmount" data-f="' + p + '.feeAmount" inputmode="numeric" autocomplete="off"></label></div></div>';
+  }
+  var DETAIL_HTML =
+    '<div class="detail">' +
+    '<div class="dhead"><div class="row"><button type="button" class="btn small back" id="btnBack">← 목록</button><h2 id="dTitle"></h2><span class="badge b-sick" id="closedBadge" hidden></span></div><span class="saved" id="saved"></span></div>' +
+    '<ol class="steps" id="steps" aria-label="진행 단계"></ol>' +
+    '<nav class="jump" id="jump" aria-label="섹션 바로가기"></nav>' +
+    '<div class="sec" id="secInfo"><h3>접수</h3><div class="fields">' +
+    '<label class="fld"><span>재해자 성명</span><input type="text" id="fName" data-f="name" autocomplete="off"></label>' +
+    '<div class="fld"><span>주민등록번호</span><div class="with-btn"><input type="password" id="fRrn" data-f="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000000-0000000" aria-label="주민등록번호">' +
+    '<button type="button" class="btn small" id="btnRrnToggle">보기</button></div></div>' +
+    '<label class="fld"><span>재해자 연락처</span><input type="tel" id="fTel" data-f="tel" inputmode="tel" autocomplete="off"></label>' +
+    '<label class="fld"><span>재해일자</span><input type="date" id="fAccident" data-f="accident"></label>' +
+    '<label class="fld"><span>접수일</span><input type="date" id="fReceived" data-f="received"></label>' +
+    '<label class="fld"><span>접수 지사</span><input type="text" id="fBranch" data-f="branch" list="dlBranch" autocomplete="off"></label>' +
+    '<label class="fld"><span>특별진찰 병원</span><input type="text" id="fHospital" data-f="hospital" list="dlHospital" autocomplete="off"></label>' +
+    '<label class="fld"><span>상병 분류</span><select id="fCat" data-f="cat"><option value="">선택</option>' +
+    CATS.map(function (k) { return '<option value="' + k + '">' + k + "</option>"; }).join("") + '</select></label>' +
+    '<label class="fld"><span>상병명</span><input type="text" id="fDx" data-f="dx" autocomplete="off" placeholder="예: 요추 염좌"></label>' +
+    '</div>' +
+    '<div class="subhead">수임 · 급여 산정</div><div class="fields">' +
+    '<label class="fld"><span>수임 약정 비율(%)</span><input type="text" id="fFeeRate" data-f="feeRate" inputmode="decimal" autocomplete="off" placeholder="예: 10"></label>' +
+    '<label class="fld"><span>약정 비고</span><input type="text" id="fFeeNote" data-f="feeNote" autocomplete="off" placeholder="예: 휴업 10%, 장해 15%"></label>' +
+    '<label class="fld"><span>평균임금 (1일 기준, 원)</span><input type="text" id="fAvgWage" data-f="avgWage" inputmode="numeric" autocomplete="off" placeholder="예: 120,000"></label>' +
+    '</div>' +
+    '<details class="more" id="jobDetails"><summary>직종 · 직업력</summary><div class="fields">' +
+    '<label class="fld"><span>직종 (현재 수행 업무)</span><input type="text" id="fJob" data-f="job" autocomplete="off" placeholder="예: 용접공"></label>' +
+    '<label class="fld wide"><span>직업력</span><textarea id="fJobHist" data-f="jobHistory" rows="4" placeholder="사업장 / 직종 / 근무기간을 줄마다 적으세요. 예: ○○조선 / 용접 / 2005.03 ~ 2012.08"></textarea></label>' +
+    '</div></details></div>' +
+    '<div class="sec" id="secCommittee" hidden><h3>질병판정위원회 심의 <small>근골격계질환 사건</small></h3>' +
+    '<label class="check"><input type="checkbox" id="cmFiled" data-f="committee.filed"> 심의 접수함</label>' +
+    '<div class="fields"><div class="fld"><span>심의 접수일</span><div class="with-btn"><input type="date" id="cmFiledDate" data-f="committee.filedDate" aria-label="심의 접수일"><button type="button" class="btn small" data-today="cmFiledDate">오늘</button></div></div>' +
+    '<label class="fld"><span>심의 날짜</span><input type="date" id="cmDate" data-f="committee.date"></label></div>' +
+    '<div class="est" id="cmInfo"></div></div>' +
+    '<div class="sec" id="secNotes"><h3>특이사항 · 보완요청 · 진행 메모 <span class="badge b-wait" id="noteCount" hidden></span> <small>구분을 골라 기록합니다</small></h3><div id="noteList"></div>' + noteForm("card", false) + '</div>' +
+    '<div class="sec" id="secProg"><h3>진행 확인 <small>공단 담당 지사에 연락해 확인한 담당자</small></h3>' + contactFields("prog") + '</div>' +
+    '<div class="sec" id="secExam" hidden><h3>특별진찰 결과 <small>검사 날짜별로 추가하세요</small></h3><div id="examList" class="rounds"></div>' +
+    '<div class="row"><button type="button" class="btn small" id="btnAddExam">+ 검사 결과 추가</button></div></div>' +
+    '<div class="sec" id="secResult"><h3>산재 승인 여부</h3><div class="seg" role="radiogroup" aria-label="산재 승인 여부">' +
+    '<label><input type="radio" name="result" data-f="result" value=""> 결과 대기</label>' +
+    '<label><input type="radio" name="result" data-f="result" value="ok"> 승인</label>' +
+    '<label class="no"><input type="radio" name="result" data-f="result" value="no"> 부지급(불승인)</label></div></div>' +
+    '<div class="sec" id="secAppeal" hidden><h3>불복 (심사·재심사 청구) <small>부지급 후 불복할 때만 켜세요</small></h3>' +
+    '<label class="check"><input type="checkbox" id="apOn" data-f="appeal.on"> 불복 진행 (체크하지 않으면 부지급 종결로 보관)</label>' +
+    '<div class="fields"><label class="fld"><span>단계</span><select id="apStage" data-f="appeal.stage"><option>심사청구</option><option>재심사청구</option><option>행정소송</option></select></label>' +
+    '<label class="fld"><span>결정(처분)을 안 날</span><input type="date" id="apBase" data-f="appeal.baseDate"></label>' +
+    '<div class="fld"><span>청구서 제출일</span><div class="with-btn"><input type="date" id="apFiled" data-f="appeal.filedDate" aria-label="청구서 제출일"><button type="button" class="btn small" data-today="apFiled">오늘</button></div></div>' +
+    '<label class="fld"><span>결과</span><select id="apOut" data-f="appeal.out"><option value="">대기</option><option value="인용">인용(받아들임)</option><option value="기각">기각</option><option value="취하">취하</option></select></label></div>' +
+    '<div class="est" id="apInfo"></div></div>' +
+    '<div class="sec" id="secSick"><h3>휴업급여 <small id="sickHint"></small></h3><div class="saved" id="sickSummary"></div><div class="row"><button type="button" class="btn small" id="btnEstNote" aria-expanded="false">ⓘ 계산 기준</button></div><div class="saved" id="estNote" hidden>예상액은 평균임금 × 70% × 요양일수의 단순 추정입니다. 저소득 근로자 보정(제54조), 최고·최저 보상기준금액, 취업 여부 등은 반영하지 않으니 실제 지급액은 공단 결정을 확인하세요. 요양 기간 합계가 3일 이내이면 지급되지 않아 0원으로 계산합니다.</div><div id="roundList" class="rounds"></div>' +
+    '<div class="row"><button type="button" class="btn small" id="btnAddRound">+ 청구 회차 추가</button></div></div>' +
+    '<div class="sec" id="secDis"><h3>장해급여 <small id="disHint"></small></h3>' + gradeFields() + claimFields("dis", "장해급여") + feeFields("dis") + '</div>' +
+    '<div class="sec" id="secSurv" hidden><h3>유족급여 · 장례비 <small id="survHint"></small></h3>' +
+    '<div class="fields"><label class="fld"><span>연금 수급권자·수급자격자 수 (생계를 같이한 유족 포함)</span><input type="text" id="survFam" data-f="surv.family" inputmode="numeric" autocomplete="off" placeholder="예: 2"></label></div><div class="est" id="survEst"></div>' +
+    '<div class="subhead">유족급여 (연금 또는 일시금)</div>' + claimFields("surv.bereaved", "유족급여") + feeFields("surv.bereaved") +
+    '<div class="subhead">장례비</div>' + claimFields("surv.funeral", "장례비") + feeFields("surv.funeral") + '</div>' +
+    '<div class="foot"><span class="saved" id="meta"></span><div id="delArea"><button type="button" class="btn small danger" id="btnDel">이 사건 삭제</button></div></div>' +
+    '</div>';
+
+  function getP(o, path) { return path.split(".").reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
+  function setP(o, path, v) {
+    var ks = path.split(".");
+    var last = ks.pop();
+    var t = ks.reduce(function (a, k) { return a[k]; }, o);
+    t[last] = v;
+  }
+  function cur() { return cases.filter(function (c) { return c.id === selId; })[0] || null; }
+
+  function renderDetail() {
+    var c = cur();
+    $("app").classList.toggle("show-detail", !!c);
+    if (!c) {
+      $("detailPanel").innerHTML = '<div class="placeholder">왼쪽에서 사건을 고르거나 새 사건을 추가하세요.</div>';
+      return;
+    }
+    $("detailPanel").innerHTML = DETAIL_HTML;
+    var fields = $("detailPanel").querySelectorAll("[data-f]");
+    for (var i = 0; i < fields.length; i++) {
+      var el = fields[i], v = getP(c, el.dataset.f);
+      if (el.type === "checkbox") el.checked = !!v;
+      else if (el.type === "radio") el.checked = (el.value === (v || ""));
+      else el.value = v || "";
+    }
+    renderRounds(c);
+    renderExams(c);
+    renderNotes(c);
+    $("jobDetails").open = !!(c.job || c.jobHistory);
+    decorateSections(c);
+    refreshDetail(c);
+  }
+  function refreshDetail(c) {
+    $("dTitle").textContent = c.name || "새 사건";
+    var steps = [
+      ["접수", !!(c.name && c.received), false],
+      ["진행 확인", !!(c.prog.name || c.prog.phone), false],
+      [c.result === "no" ? "부지급" : "승인", c.result === "ok" || c.result === "no", c.result === "no"],
+      ["요양기간 확인", c.sick.rounds.some(function (r) { return r.periods.some(function (p) { return p.start && p.end; }); }), false],
+      ["휴업급여 청구" + (sickCount(c) ? " " + sickCount(c) + "회" : ""), sickCount(c) > 0, false],
+      ["장해급여 청구", c.dis.claimed, false]
+    ];
+    if (EXAM_CATS.indexOf(c.cat) >= 0) {
+      steps.splice(2, 0, ["특진 결과", c.exams.some(function (e) { return e.result; }), false]);
+    }
+    if (c.cat === "근골격계질환") steps.splice(3, 0, ["심의 접수", c.committee.filed, false]);
+    var isSurv = c.cat === "유족사건";
+    if (isSurv) {
+      steps = steps.filter(function (s) { return !/^(요양기간|휴업급여|장해급여)/.test(s[0]); });
+      steps.push(["유족급여 청구", c.surv.bereaved.claimed, false], ["장례비 청구", c.surv.funeral.claimed, false]);
+    }
+    if (c.result === "no" && c.appeal.on) steps.push(["불복 " + c.appeal.stage, !!c.appeal.filedDate, false]);
+    $("secSick").hidden = isSurv; $("secDis").hidden = isSurv;
+    $("secSurv").hidden = !isSurv;
+    $("secAppeal").hidden = c.result !== "no";
+    $("secExam").hidden = EXAM_CATS.indexOf(c.cat) < 0;
+    $("steps").innerHTML = steps.map(function (s) {
+      return '<li class="' + (s[2] ? "bad" : s[1] ? "done" : "") + '">' + s[0] + "</li>";
+    }).join("");
+    var claimedN = 0, settledN = 0, sumPay = 0, sumFee = 0;
+    c.sick.rounds.forEach(function (r, i) {
+      var total = 0, bad = false, lastEnd = "", valid = [];
+      r.periods.forEach(function (p, j) {
+        var el = $("pD" + i + "_" + j), txt = "";
+        if (p.start && p.end) {
+          if (p.end < p.start) { txt = "날짜 확인"; bad = true; }
+          else {
+            var n = dayDiff(p.end, p.start) + 1;
+            txt = n + "일"; total += n; valid.push([p.start, p.end]);
+            if (!lastEnd || p.end > lastEnd) lastEnd = p.end;
+          }
+        }
+        if (el) el.textContent = txt;
+      });
+      var ci = "";
+      if (valid.length) {
+        valid.sort(function (a, b) { return a[0] < b[0] ? -1 : 1; });
+        var overlap = valid.some(function (v, k) { return k > 0 && v[0] <= valid[k - 1][1]; });
+        var left = dayDiff(lastEnd, today());
+        ci = "합계 " + total + "일 · 마지막 종료일 " + fmtDate(lastEnd) +
+          (left < 0 ? " (" + (-left) + "일 지남, 연장 여부 확인)" : " (" + left + "일 남음)");
+        if (overlap) ci += " · 기간이 겹칩니다";
+      } else if (c.result === "ok") ci = "요양기간을 입력하세요.";
+      if (bad) ci += (ci ? " · " : "") + "종료일이 시작일보다 앞선 구간이 있습니다";
+      var ie = $("rInfo" + i); if (ie) ie.textContent = ci;
+      if (r.claimed) { claimedN++; if (r.feeDone) settledN++; }
+      var est = roundEst(c, r), ee = $("rEst" + i);
+      sumPay += est.pay; sumFee += est.fee;
+      var rsEl = $("rSum" + i);
+      if (rsEl) rsEl.textContent = [r.claimed ? "청구 " + fmtDate(r.date) : "청구 전", r.claimed ? (r.feeDone ? "정산 완료" : "수임료 미정산") : "", est.days ? est.days + "일" : "", est.pay ? "예상 " + won(est.pay) : ""].filter(Boolean).join(" · ");
+      if (ee) {
+        ee.textContent = !digits(c.avgWage) ? "평균임금을 입력하면 예상 휴업급여가 계산됩니다."
+          : est.notPaid ? "요양기간이 3일 이내라 휴업급여가 지급되지 않습니다 (제52조)."
+          : !est.days ? "요양기간을 입력하면 예상액이 계산됩니다."
+          : "예상 휴업급여 " + won(est.pay) + " (" + est.days + "일 × 평균임금 70%)" +
+            (rateNum(c) ? " · 예상 수임료 " + won(est.fee) + " (" + rateNum(c) + "%)" : " · 약정 비율을 입력하면 수임료도 계산됩니다");
+      }
+      var be = $("rBadge" + i);
+      if (be) {
+        be.className = "badge " + (r.claimed ? (r.feeDone ? "b-sick" : "b-wait") : "b-new");
+        be.textContent = r.claimed ? (r.feeDone ? "수임료 정산 완료" : "수임료 미정산") : "청구 전";
+      }
+    });
+    var approved = c.result === "ok";
+    var isMsk = c.cat === "근골격계질환";
+    $("secCommittee").hidden = !isMsk;
+    var cmTxt = "";
+    if (c.committee.date) {
+      var cd = dayDiff(c.committee.date, today());
+      cmTxt = cd > 0 ? "심의까지 " + cd + "일 남았습니다." : cd === 0 ? "오늘 심의일입니다." : "심의일이 " + (-cd) + "일 지났습니다." + (c.result ? "" : " 결과를 확인하세요.");
+    } else if (c.committee.filed) cmTxt = "심의를 접수했습니다. 심의 날짜가 정해지면 입력하세요.";
+    $("cmInfo").textContent = cmTxt;
+    var cb = $("closedBadge"), sk0 = scopeOf(c);
+    cb.hidden = !(sk0 === "cok" || sk0 === "cno");
+    cb.textContent = sk0 === "cno" ? "부지급 종결" : "승인 종결";
+    $("secSick").classList.toggle("dim", !approved && !claimedN);
+    $("secDis").classList.toggle("dim", !approved && !c.dis.claimed);
+    var rate = rateText(c);
+    $("sickHint").textContent = rate;
+    $("disHint").textContent = rate + " · 수임료 정산 완료 시 승인 종결로 이동";
+    var de = disEst(c);
+    $("disEst").textContent = !de ? "장해등급을 고르면 예상 급여가 계산됩니다."
+      : !digits(c.avgWage) ? "평균임금을 입력하면 예상 급여가 계산됩니다."
+      : "예상 장해보상일시금 " + won(de.lump) + " (" + de.lumpDays + "일분)" +
+        (de.penDays ? " · 연금 선택 시 연 " + won(de.pen) + " (" + de.penDays + "일분)" : "") +
+        (rateNum(c) ? " · 일시금 기준 예상 수임료 " + won(de.fee) : "");
+    $("sickSummary").textContent = c.sick.rounds.length
+      ? "청구 " + claimedN + "회 · 수임료 정산 " + settledN + "회 · 미정산 " + (claimedN - settledN) + "회" + (sumPay ? " · 예상 휴업급여 합계 " + won(sumPay) + " · 예상 수임료 합계 " + won(sumFee) : "")
+      : (approved ? "승인됐습니다. 청구 회차를 추가하세요." : "승인 후에 청구 회차를 추가합니다.");
+    renderExtra(c);
+    renderSummaries(c);
+    renderJump(c);
+    $("meta").textContent = "등록 " + new Date(c.created).toLocaleDateString("ko-KR") + " · 수정 " + new Date(c.updated).toLocaleString("ko-KR");
+  }
+
+  function renderExtra(c) {
+    var ai = $("apInfo");
+    if (ai) {
+      var t = "";
+      if (!c.appeal.on) t = "불복하지 않으면 부지급 종결로 보관합니다. 불복할 때만 위 칸을 체크하세요.";
+      else if (!c.appeal.baseDate) t = "결정(처분)을 안 날을 입력하면 청구기한(90일)이 계산됩니다.";
+      else {
+        var dl = appealDeadline(c), d = dayDiff(dl, today());
+        t = "청구기한 " + fmtDate(dl) + " (안 날부터 90일)" + (c.appeal.filedDate ? " · 제출함" : d < 0 ? " · " + (-d) + "일 지남" : d === 0 ? " · 오늘까지" : " · " + d + "일 남음");
+      }
+      if (c.appeal.on && c.appeal.out === "인용") t += " · 인용됐으면 위 '산재 승인 여부'를 승인으로 바꾸세요.";
+      ai.textContent = t;
+    }
+    var se = $("survEst");
+    if (se) {
+      var avg = digits(c.avgWage), n = parseInt(c.surv.family, 10) || 0;
+      if (!avg) se.textContent = "평균임금을 입력하면 예상 급여가 계산됩니다.";
+      else {
+        var parts = ["예상 장례비 " + won(avg * 120) + " (120일분, 고시 최고·최저액 미반영)"];
+        if (n > 0) parts.push("연금 선택 시 연 " + won(Math.round(avg * 365 * (0.47 + Math.min(0.05 * n, 0.2)))) + " (기본 47% + 가산 " + Math.round(Math.min(5 * n, 20)) + "%)");
+        parts.push("일시금 " + won(avg * 1300) + " (1,300일분)");
+        if (rateNum(c)) parts.push("일시금 기준 예상 수임료 " + won(Math.round(avg * 1300 * rateNum(c) / 100)));
+        se.textContent = parts.join(" · ");
+      }
+    }
+    var sh = $("survHint");
+    if (sh) sh.textContent = rateText(c) + " · 수임료 정산 완료 시 승인 종결로 이동 (장례비를 청구했다면 장례비 정산도 필요)";
+  }
+
+  var savedTimer = null;
+  function touch(c) {
+    c.updated = Date.now();
+    c.sample = false;
+    persist();
+    renderList();
+    refreshDetail(c);
+    var s = $("saved");
+    if (s) {
+      s.textContent = storageOk ? "저장됨" : "저장 안 됨";
+      clearTimeout(savedTimer);
+      savedTimer = setTimeout(function () { if ($("saved")) $("saved").textContent = ""; }, 1500);
+    }
+  }
+
+  /* ---------- 요양기간 / 특이사항·보완요청 ---------- */
+  function findCase(id) { return cases.filter(function (c) { return c.id === id; })[0] || null; }
+  function roundHTML(r, i) {
+    var P = "r" + i, n = i + 1;
+    var open0 = roundWantOpen(cur(), i, r);
+    var rows = r.periods.length ? r.periods.map(function (p, j) {
+      return '<div class="prow">' +
+        '<label class="fld"><span>시작일</span><input type="date" id="pS' + i + "_" + j + '" data-ri="' + i + '" data-pi="' + j + '" data-pf="start" value="' + esc(p.start) + '"></label>' +
+        '<label class="fld"><span>종료일</span><input type="date" id="pE' + i + "_" + j + '" data-ri="' + i + '" data-pi="' + j + '" data-pf="end" value="' + esc(p.end) + '"></label>' +
+        '<span class="pdays" id="pD' + i + "_" + j + '"></span>' +
+        '<button type="button" class="btn small danger" data-delperiod="' + i + ":" + j + '" aria-label="' + n + '회차 요양기간 ' + (j + 1) + ' 삭제">삭제</button></div>';
+    }).join("") : '<div class="saved">아직 입력한 요양기간이 없습니다.</div>';
+    function dateWith(id, rf, val, label) {
+      return '<div class="fld"><span>' + label + '</span><div class="with-btn"><input type="date" id="' + id + '" data-ri="' + i + '" data-rf="' + rf + '" value="' + esc(val) + '" aria-label="' + n + '회차 ' + label + '">' +
+        '<button type="button" class="btn small" data-today="' + id + '">오늘</button></div></div>';
+    }
+    function txt(id, rf, val, label, extra) {
+      return '<label class="fld"><span>' + label + '</span><input type="text" id="' + id + '" data-ri="' + i + '" data-rf="' + rf + '" value="' + esc(val) + '" autocomplete="off"' + (extra || "") + "></label>";
+    }
+    return '<div class="round' + (open0 ? "" : " collapsed") + '" data-round="' + i + '"><div class="rhead" role="button" tabindex="0" aria-expanded="' + open0 + '"><span class="chev" aria-hidden="true"></span><strong>' + n + '회차</strong><span class="badge b-new" id="rBadge' + i + '"></span><span class="rsum" id="rSum' + i + '"></span><span class="grow"></span>' +
+      '<button type="button" class="btn small danger" data-delround="' + i + '">회차 삭제</button></div>' +
+      '<div class="periods"><div class="phead"><strong>청구 대상 요양기간</strong><small>기간이 나뉘어 있으면 구간마다 추가하세요</small></div>' + rows +
+      '<div class="row"><button type="button" class="btn small" data-addperiod="' + i + '">+ 요양기간 추가</button><span class="saved" id="rInfo' + i + '"></span></div></div>' +
+      '<div class="est" id="rEst' + i + '"></div>' +
+      '<label class="check"><input type="checkbox" id="' + P + 'Claimed" data-ri="' + i + '" data-rf="claimed"' + (r.claimed ? " checked" : "") + "> " + n + "회차 청구함</label>" +
+      '<div class="fields">' + dateWith(P + "Date", "date", r.date, "청구일") + txt(P + "Branch", "branch", r.branch, "관할 지사", ' list="dlBranch"') + txt(P + "Name", "name", r.name, "담당자 이름") +
+      '<div class="fld"><span>담당자 연락처</span><div class="with-btn"><input type="tel" id="' + P + 'Phone" data-ri="' + i + '" data-rf="phone" value="' + esc(r.phone) + '" inputmode="tel" autocomplete="off" aria-label="' + n + '회차 담당자 연락처">' +
+      '<button type="button" class="btn small" data-copy="' + P + 'Phone">복사</button></div></div></div>' +
+      '<div class="feebox"><label class="check"><input type="checkbox" id="' + P + 'FeeDone" data-ri="' + i + '" data-rf="feeDone"' + (r.feeDone ? " checked" : "") + "> " + n + "회차 수임료 정산 완료</label>" +
+      '<div class="fields">' + dateWith(P + "FeeDate", "feeDate", r.feeDate, "정산일") + txt(P + "FeeAmount", "feeAmount", r.feeAmount, "정산 금액(원)", ' inputmode="numeric"') + "</div>" +
+      '<div class="row"><button type="button" class="btn small" data-fillfee="' + i + '">예상 수임료를 정산 금액에 넣기</button></div></div></div>';
+  }
+  function examHTML(e, i) {
+    var cc = cur();
+    var ph = (cc && EXAM_HINT[cc.cat]) || "검사 결과를 적으세요.";
+    var at = ' data-ei="' + i + '"';
+    return '<div class="round"><div class="rhead"><strong>특진 ' + (i + 1) + '</strong><span class="grow"></span>' +
+      '<button type="button" class="btn small danger" data-delexam="' + i + '">삭제</button></div>' +
+      '<div class="fields"><label class="fld"><span>특진 날짜</span><input type="date" id="eDate' + i + '"' + at + ' data-ef="date" value="' + esc(e.date) + '"></label>' +
+      '<label class="fld"><span>특진 병원</span><input type="text" id="eHosp' + i + '"' + at + ' data-ef="hospital" list="dlHospital" autocomplete="off" value="' + esc(e.hospital) + '"></label></div>' +
+      '<label class="fld"><span>검사 결과</span><textarea id="eRes' + i + '"' + at + ' data-ef="result" rows="4" placeholder="' + esc(ph) + '">' + esc(e.result) + "</textarea></label></div>";
+  }
+  function renderExams(c) {
+    var el = $("examList");
+    if (!el) return;
+    el.innerHTML = c.exams.length ? c.exams.map(examHTML).join("") : '<div class="saved">아직 입력한 검사 결과가 없습니다.</div>';
+  }
+  function renderRounds(c) {
+    var el = $("roundList");
+    if (!el) return;
+    el.innerHTML = c.sick.rounds.map(roundHTML).join("");
+  }
+  function noteLevel(n) {
+    if (n.done || n.type === "진행메모") return null;
+    var d = n.due ? dayDiff(n.due, today()) : null;
+    if (d !== null && d < 0) return { k: "over", label: "기한 " + (-d) + "일 지남", w: 0 };
+    if (d === 0) return { k: "today", label: "오늘까지", w: 1 };
+    if (n.urgent) return { k: "urgent", label: "긴급", w: 2 };
+    if (d !== null && d <= 3) return { k: "soon", label: d === 1 ? "내일까지" : d + "일 남음", w: 3 };
+    if (!n.due && n.type === "보완요청") return { k: "nodue", label: "기한 미입력", w: 4 };
+    return null;
+  }
+  function caseAlert(c) {
+    var out = { n: 0, hot: false };
+    if (!isLive(c)) return out;
+    c.notes.forEach(function (n) { var lv = noteLevel(n); if (lv) { out.n++; if (lv.w <= 2) out.hot = true; } });
+    var cml = committeeLevel(c); if (cml) { out.n++; if (cml.w <= 2) out.hot = true; }
+    var apl = appealLevel(c); if (apl) { out.n++; if (apl.w <= 2) out.hot = true; }
+    return out;
+  }
+  function committeeLevel(c) {
+    if (c.cat !== "근골격계질환" || !c.committee.date) return null;
+    var d = dayDiff(c.committee.date, today());
+    if (d < 0) return c.result ? null : { k: "over", label: "심의일 " + (-d) + "일 지남", w: 0 };
+    if (d === 0) return { k: "today", label: "오늘 심의", w: 1 };
+    if (d <= 3) return { k: "soon", label: "심의 D-" + d, w: 3 };
+    return null;
+  }
+  function alertCommitteeLi(x) {
+    var c = x.c, lv = x.lv;
+    return '<li class="note' + (lv.w <= 2 ? " hot" : "") + '"><div class="nbody"><div class="nmeta"><span class="badge ' + (lv.w <= 2 ? "b-no" : "b-wait") + '">' + lv.label + "</span>" +
+      '<button type="button" class="linkbtn" data-opencase="' + esc(c.id) + '">' + esc(c.name || "(이름 없음)") + "</button>" +
+      '<span class="saved">질병판정위원회 심의 ' + fmtDate(c.committee.date) + "</span></div>" +
+      (lv.k === "over" ? '<div class="ntext">심의 결과를 확인하고 승인 여부를 입력하세요.</div>' : "") + "</div></li>";
+  }
+  function alertAppealLi(x) {
+    var c = x.c, lv = x.lv;
+    return '<li class="note' + (lv.w <= 2 ? " hot" : "") + '"><div class="nbody"><div class="nmeta"><span class="badge ' + (lv.w <= 2 ? "b-no" : "b-wait") + '">' + lv.label + "</span>" +
+      '<button type="button" class="linkbtn" data-opencase="' + esc(c.id) + '">' + esc(c.name || "(이름 없음)") + "</button>" +
+      '<span class="saved">' + esc(c.appeal.stage) + " 기한 " + fmtDate(appealDeadline(c)) + "</span></div>" +
+      '<div class="ntext">청구서를 제출하고 제출일을 입력하세요.</div></div></li>';
+  }
+  function alertItems() {
+    var out = [];
+    cases.forEach(function (c) {
+      if (!isLive(c)) return;
+      c.notes.forEach(function (n) { var lv = noteLevel(n); if (lv) out.push({ c: c, n: n, lv: lv }); });
+      var cml = committeeLevel(c); if (cml) out.push({ c: c, cm: true, lv: cml });
+      var apl = appealLevel(c); if (apl) out.push({ c: c, ap: true, lv: apl });
+    });
+    todos.forEach(function (t) { var lv = todoLevel(t); if (lv) out.push({ todo: t, lv: lv }); });
+    out.sort(function (a, b) {
+      if (a.lv.w !== b.lv.w) return a.lv.w - b.lv.w;
+      var dueOf = function (x) { return (x.n ? x.n.due : x.todo ? x.todo.due : x.ap ? appealDeadline(x.c) : x.c.committee.date) || "9999"; };
+      var da = dueOf(a), db = dueOf(b);
+      return da < db ? -1 : 1;
+    });
+    return out;
+  }
+  var alertOpen = false;
+  function todoLevel(t) {
+    if (t.done) return null;
+    var d = t.due ? dayDiff(t.due, today()) : null;
+    if (d !== null && d < 0) return { k: "over", label: "기한 " + (-d) + "일 지남", w: 0 };
+    if (d === 0) return { k: "today", label: "오늘까지", w: 1 };
+    if (t.urgent) return { k: "urgent", label: "긴급", w: 2 };
+    if (d !== null && d <= 3) return { k: "soon", label: d === 1 ? "내일까지" : d + "일 남음", w: 3 };
+    return null;
+  }
+  function alertTodoLi(x) {
+    var t = x.todo, lv = x.lv;
+    var txt = t.text.length > 140 ? t.text.slice(0, 140) + "…" : t.text;
+    return '<li class="note' + (lv.w <= 2 ? " hot" : "") + '"><label class="check"><input type="checkbox" data-tododone="' + esc(t.id) + '" aria-label="완료"></label>' +
+      '<div class="nbody"><div class="nmeta"><span class="badge ' + (lv.w <= 2 ? "b-no" : "b-wait") + '">' + lv.label + "</span>" +
+      (t.urgent && lv.k !== "urgent" ? '<span class="badge b-no">긴급</span>' : "") +
+      '<button type="button" class="linkbtn" data-opentodo="1">할 일</button>' +
+      (t.from ? '<span class="saved">' + esc(t.from) + " 지시</span>" : "") +
+      (t.due ? '<span class="saved">기한 ' + fmtDate(t.due) + "</span>" : "") + "</div>" +
+      '<div class="ntext">' + esc(txt) + "</div></div></li>";
+  }
+  function todoCmp(a, b) {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    if (a.urgent !== b.urgent) return a.urgent ? -1 : 1;
+    if (a.due !== b.due) { if (!a.due) return 1; if (!b.due) return -1; return a.due < b.due ? -1 : 1; }
+    return b.created - a.created;
+  }
+  function todoHTML(t) {
+    var lv = todoLevel(t), hot = lv && lv.w <= 2;
+    return '<li class="note' + (t.done ? " done" : "") + (hot ? " hot" : "") + '">' +
+      '<label class="check"><input type="checkbox" data-tododone="' + esc(t.id) + '"' + (t.done ? " checked" : "") + ' aria-label="완료"></label>' +
+      '<div class="nbody"><div class="nmeta">' +
+      (t.from ? '<span class="badge b-new">' + esc(t.from) + " 지시</span>" : "") +
+      (t.urgent && !t.done ? '<span class="badge b-no">긴급</span>' : "") +
+      '<span class="saved">등록 ' + fmtDate(new Date(t.created).toISOString().slice(0, 10)) + "</span>" +
+      dueHTML({ due: t.due, done: t.done }) +
+      (t.done && t.doneDate ? '<span class="saved">완료 ' + fmtDate(t.doneDate) + "</span>" : "") + "</div>" +
+      '<div class="ntext">' + esc(t.text) + "</div></div>" +
+      '<div class="nact">' + (t.done ? "" : '<button type="button" class="btn small" data-todourgent="' + esc(t.id) + '">' + (t.urgent ? "긴급 해제" : "긴급 표시") + "</button>") +
+      '<button type="button" class="btn small danger" data-deltodo="' + esc(t.id) + '">삭제</button></div></li>';
+  }
+  function renderTodos() {
+    var open = todos.filter(function (t) { return !t.done; }).length;
+    $("todoFilters").innerHTML = [["open", "미완료 " + open], ["done", "완료 " + (todos.length - open)], ["all", "전체 " + todos.length]].map(function (f) {
+      return '<button type="button" class="chipbtn" data-todofilter="' + f[0] + '" aria-pressed="' + (todoFilter === f[0]) + '">' + f[1] + "</button>";
+    }).join("");
+    var list = todos.filter(function (t) { return todoFilter === "all" || (todoFilter === "done" ? t.done : !t.done); }).sort(todoCmp);
+    $("todoList").innerHTML = list.length ? list.map(todoHTML).join("")
+      : '<li class="empty">' + (todos.length ? "해당하는 항목이 없습니다." : "아직 등록한 할 일이 없습니다. 지시받은 일을 바로 적어 두세요.") + "</li>";
+    var fr = { "센터장님": 1, "대표님": 1 };
+    todos.forEach(function (t) { if (t.from) fr[t.from] = 1; });
+    $("dlFrom").innerHTML = Object.keys(fr).map(function (v) { return '<option value="' + esc(v) + '">'; }).join("");
+  }
+  function changedTodo() {
+    persistTodos();
+    renderAlerts();
+    if (view === "todo") renderTodos();
+  }
+  function addTodo() {
+    var txt = $("todoText"), v = txt.value.trim();
+    if (!v) { toast("내용을 입력하세요."); txt.focus(); return; }
+    todos.push(normTodo({ text: v, from: $("todoFrom").value.trim(), due: $("todoDue").value, urgent: $("todoUrgent").checked }));
+    txt.value = ""; $("todoDue").value = ""; $("todoUrgent").checked = false;
+    changedTodo();
+    toast("추가했습니다.");
+  }
+  function alertLi(x) {
+    if (x.todo) return alertTodoLi(x);
+    if (x.cm) return alertCommitteeLi(x);
+    if (x.ap) return alertAppealLi(x);
+    var c = x.c, n = x.n, lv = x.lv;
+    var cls = lv.w <= 2 ? "b-no" : lv.k === "soon" ? "b-wait" : "b-new";
+    var txt = n.content.length > 140 ? n.content.slice(0, 140) + "…" : n.content;
+    return '<li class="note' + (lv.w <= 2 ? " hot" : "") + '"><label class="check"><input type="checkbox" data-notedone="' + esc(n.id) + '" data-caseid="' + esc(c.id) + '" aria-label="처리 완료"></label>' +
+      '<div class="nbody"><div class="nmeta"><span class="badge ' + cls + '">' + lv.label + "</span>" +
+      (n.urgent && lv.k !== "urgent" ? '<span class="badge b-no">긴급</span>' : "") +
+      '<button type="button" class="linkbtn" data-opencase="' + esc(c.id) + '">' + esc(c.name || "(이름 없음)") + "</button>" +
+      '<span class="saved">' + n.type + "</span>" + (n.due ? '<span class="saved">기한 ' + fmtDate(n.due) + "</span>" : "") + "</div>" +
+      '<div class="ntext">' + esc(txt) + "</div></div></li>";
+  }
+  var alertMode = "auto";
+  function renderAlerts() {
+    var openTodos = todos.filter(function (t) { return !t.done; }).length;
+    $("tabTodo").textContent = "할 일" + (openTodos ? " · " + openTodos : "");
+    var bar = $("alertBar");
+    var items = alertItems();
+    if (!items.length) { bar.hidden = true; return; }
+    var hotN = items.filter(function (x) { return x.lv.w <= 2; }).length;
+    var narrow = window.matchMedia && window.matchMedia("(max-width: 860px)").matches;
+    var n0 = narrow ? 1 : 3;
+    var shown = alertMode === "mini" ? [] : alertMode === "all" ? items : items.slice(0, n0);
+    var btns = "";
+    if (alertMode === "mini") btns = '<button type="button" class="btn small" data-alertmode="auto">펼치기</button>';
+    else {
+      if (items.length > n0) btns += '<button type="button" class="btn small" data-alertmode="' + (alertMode === "all" ? "auto" : "all") + '">' + (alertMode === "all" ? "줄이기" : "전체 " + items.length + "건") + "</button>";
+      btns += '<button type="button" class="btn small" data-alertmode="mini">접기</button>';
+    }
+    bar.hidden = false;
+    bar.className = "alertbar" + (hotN ? " hot" : "");
+    bar.innerHTML = '<div class="ahead"><strong>지금 확인할 일 ' + items.length + "건</strong>" +
+      '<span class="saved">' + (hotN ? "지남·오늘·긴급 " + hotN + "건 포함" : "기한이 가깝거나 기한 없는 보완요청") + '</span><span class="grow"></span>' + btns +
+      "</div>" + (shown.length ? '<ul class="notes">' + shown.map(alertLi).join("") + "</ul>" : "");
+  }
+  var SECS = [["secInfo", "접수"], ["secCommittee", "심의"], ["secNotes", "보완요청"], ["secProg", "진행 확인"], ["secExam", "특진 결과"], ["secResult", "승인 여부"], ["secAppeal", "불복"], ["secSick", "휴업급여"], ["secDis", "장해급여"], ["secSurv", "유족급여"]];
+  var secPref = {}, roundPref = {};
+  function secWantOpen(c, id) {
+    var pref = secPref[c.id + ":" + id];
+    if (pref !== undefined) return pref;
+    var wait = !c.result, ok = c.result === "ok";
+    switch (id) {
+      case "secCommittee": case "secProg": case "secExam": return wait;
+      case "secNotes": return wait || c.notes.some(function (n) { return !n.done && n.type !== "진행메모"; });
+      case "secSick": return ok && !(c.sick.rounds.length && c.sick.rounds.every(function (r) { return r.claimed && r.feeDone; }));
+      case "secDis": return ok && sickCount(c) > 0 && !c.dis.feeDone;
+      case "secSurv": return ok && !finalDone(c);
+      default: return true;
+    }
+  }
+  function setSecOpen(c, id, open) {
+    var sec = $(id);
+    if (!sec) return;
+    sec.classList.toggle("collapsed", !open);
+    var h = sec.querySelector("h3");
+    if (h && h.classList.contains("shead")) h.setAttribute("aria-expanded", String(open));
+  }
+  function decorateSections(c) {
+    SECS.forEach(function (s) {
+      var sec = $(s[0]);
+      if (!sec) return;
+      if (s[0] !== "secResult") {
+        var h = sec.querySelector("h3");
+        h.classList.add("shead");
+        h.setAttribute("role", "button");
+        h.tabIndex = 0;
+        h.insertAdjacentHTML("afterbegin", '<span class="chev" aria-hidden="true"></span>');
+        h.insertAdjacentHTML("beforeend", '<span class="ssum" id="sum-' + s[0] + '"></span>');
+        setSecOpen(c, s[0], secWantOpen(c, s[0]));
+      }
+    });
+  }
+  function resetSecPrefs(c) {
+    Object.keys(secPref).forEach(function (k) { if (k.indexOf(c.id + ":") === 0) delete secPref[k]; });
+    SECS.forEach(function (s) { if (s[0] !== "secResult") setSecOpen(c, s[0], secWantOpen(c, s[0])); });
+  }
+  function toggleSec(id) {
+    var c = cur(), sec = $(id);
+    if (!c || !sec) return;
+    var open = sec.classList.contains("collapsed");
+    secPref[c.id + ":" + id] = open;
+    setSecOpen(c, id, open);
+  }
+  function roundWantOpen(c, i, r) {
+    var pref = c && roundPref[c.id + ":" + i];
+    return pref !== undefined ? pref : !(r.claimed && r.feeDone);
+  }
+  function toggleRound(i) {
+    var c = cur(), el = document.querySelector('.round[data-round="' + i + '"]');
+    if (!c || !el) return;
+    var open = el.classList.contains("collapsed");
+    roundPref[c.id + ":" + i] = open;
+    el.classList.toggle("collapsed", !open);
+    el.querySelector(".rhead").setAttribute("aria-expanded", String(open));
+  }
+  function renderSummaries(c) {
+    function set(id, txt) { var e = $("sum-" + id); if (e) e.textContent = txt; }
+    var open = c.notes.filter(function (n) { return !n.done && n.type !== "진행메모"; }).length;
+    var de = disEst(c);
+    set("secInfo", [c.name, c.cat, c.dx, c.branch, c.received ? fmtDate(c.received) : ""].filter(Boolean).join(" · "));
+    set("secCommittee", c.committee.date ? "심의 " + fmtDate(c.committee.date) : c.committee.filed ? "접수함" : "미접수");
+    set("secNotes", "미처리 " + open + "건 · 전체 " + c.notes.length + "건");
+    set("secProg", [c.prog.branch, c.prog.name, c.prog.phone].filter(Boolean).join(" · ") || "입력 없음");
+    set("secExam", c.exams.length ? c.exams.length + "건" : "입력 없음");
+    set("secAppeal", c.appeal.on ? [c.appeal.stage, c.appeal.baseDate ? "기한 " + fmtDate(appealDeadline(c)) : "기산일 미입력", c.appeal.filedDate ? "제출함" : "미제출", c.appeal.out].filter(Boolean).join(" · ") : "불복 안 함");
+    set("secSurv", [c.surv.bereaved.claimed ? "유족급여 " + (c.surv.bereaved.feeDone ? "정산 완료" : "수임료 미정산") : "유족급여 청구 전", c.surv.funeral.claimed ? "장례비 " + (c.surv.funeral.feeDone ? "정산 완료" : "수임료 미정산") : "장례비 청구 전"].join(" · "));
+    set("secSick", $("sickSummary") ? $("sickSummary").textContent : "");
+    set("secDis", [de ? "제" + c.dis.grade + "급" : "", c.dis.claimed ? "청구함" : "", c.dis.claimed ? (c.dis.feeDone ? "수임료 정산 완료" : "수임료 미정산") : ""].filter(Boolean).join(" · ") || "입력 없음");
+  }
+  function renderJump(c) {
+    var j = $("jump");
+    if (!j) return;
+    var chips = SECS.filter(function (s) { var el = $(s[0]); return el && !el.hidden; }).map(function (s) {
+      var lab = s[1];
+      if (s[0] === "secNotes") {
+        var o = c.notes.filter(function (n) { return !n.done && n.type !== "진행메모"; }).length;
+        if (o) lab += " " + o;
+      }
+      return '<button type="button" class="jchip" data-jump="' + s[0] + '">' + lab + "</button>";
+    });
+    j.innerHTML = chips.join("") + '<span class="grow"></span><button type="button" class="jchip ghost" data-secall="collapse">모두 접기</button><button type="button" class="jchip ghost" data-secall="expand">모두 펼치기</button>';
+  }
+  function noteForm(p, withCase) {
+    return '<div class="noteform">' +
+      (withCase ? '<label class="fld"><span>사건</span><select id="dashCase"></select></label>' : "") +
+      '<label class="fld"><span>구분</span><select id="' + p + 'Type"><option>보완요청</option><option>특이사항</option><option>진행메모</option></select></label>' +
+      '<label class="fld grow"><span>내용</span><textarea id="' + p + 'Text" rows="2" placeholder="예: 진단서 보완 제출 요청 / 통화 내용 / 진행 메모 (Ctrl+Enter로 추가)"></textarea></label>' +
+      '<label class="fld"><span>기한</span><input type="date" id="' + p + 'Due"></label>' +
+      '<label class="check"><input type="checkbox" id="' + p + 'Urgent"> 긴급</label>' +
+      '<button type="button" class="btn primary" data-addnote="' + p + '">추가</button></div>';
+  }
+  function noteCmp(a, b) {
+    if (a.done !== b.done) return a.done ? 1 : -1;
+    if (!!a.urgent !== !!b.urgent) return a.urgent ? -1 : 1;
+    if (a.due !== b.due) { if (!a.due) return 1; if (!b.due) return -1; return a.due < b.due ? -1 : 1; }
+    return a.date < b.date ? 1 : a.date > b.date ? -1 : 0;
+  }
+  function dueHTML(n) {
+    if (!n.due) return "";
+    var d = dayDiff(n.due, today());
+    var t = "기한 " + fmtDate(n.due);
+    if (n.done) return '<span class="due">' + t + "</span>";
+    if (d < 0) return '<span class="due over">' + t + " · " + (-d) + "일 지남</span>";
+    if (d === 0) return '<span class="due soon">' + t + " · 오늘까지</span>";
+    if (d <= 7) return '<span class="due soon">' + t + " · " + d + "일 남음</span>";
+    return '<span class="due">' + t + "</span>";
+  }
+  function noteHTML(c, n, showCase) {
+    var lv = noteLevel(n), hot = lv && lv.w <= 2;
+    var isMemo = n.type === "진행메모";
+    return '<li class="note' + (n.done ? " done" : "") + (hot ? " hot" : "") + '">' +
+      (isMemo ? "" : '<label class="check"><input type="checkbox" data-notedone="' + esc(n.id) + '" data-caseid="' + esc(c.id) + '"' + (n.done ? " checked" : "") + ' aria-label="처리 완료"></label>') +
+      '<div class="nbody"><div class="nmeta"><span class="badge ' + (n.type === "보완요청" ? "b-wait" : isMemo ? "b-ok" : "b-new") + '">' + n.type + "</span>" +
+      (n.urgent && !n.done ? '<span class="badge b-no">긴급</span>' : "") +
+      (showCase ? '<button type="button" class="linkbtn" data-opencase="' + esc(c.id) + '">' + esc(c.name || "(이름 없음)") + "</button>" : "") +
+      (showCase && c.cat ? '<span class="saved">' + esc(c.cat) + "</span>" : "") +
+      '<span class="saved">등록 ' + fmtDate(n.date) + "</span>" + dueHTML(n) + "</div>" +
+      '<div class="ntext">' + esc(n.content) + "</div></div>" +
+      '<div class="nact">' + (isMemo || n.done ? "" : '<button type="button" class="btn small" data-urgent="' + esc(n.id) + '" data-caseid="' + esc(c.id) + '">' + (n.urgent ? "긴급 해제" : "긴급 표시") + "</button>") +
+      '<button type="button" class="btn small danger" data-delnote="' + esc(n.id) + '" data-caseid="' + esc(c.id) + '">삭제</button></div></li>';
+  }
+  function renderNotes(c) {
+    var el = $("noteList");
+    if (!el) return;
+    var items = c.notes.slice().sort(noteCmp);
+    el.innerHTML = items.length ? '<ul class="notes">' + items.map(function (n) { return noteHTML(c, n, false); }).join("") + "</ul>"
+      : '<div class="saved">등록된 항목이 없습니다.</div>';
+    var nc = $("noteCount"), open = c.notes.filter(function (n) { return !n.done && n.type !== "진행메모"; }).length;
+    if (nc) { nc.hidden = !open; nc.textContent = "미처리 " + open + "건"; }
+  }
+  function changed(c) {
+    c.updated = Date.now();
+    c.sample = false;
+    persist();
+    renderList();
+    if (view === "cases" && cur() === c) { renderNotes(c); refreshDetail(c); }
+  }
+  function addNote(p) {
+    var txt = $(p + "Text"), v = txt.value.trim();
+    if (!v) { toast("내용을 입력하세요."); txt.focus(); return; }
+    var c = p === "dash" ? findCase($("dashCase").value) : cur();
+    if (!c) { toast("사건을 먼저 선택하세요."); return; }
+    c.notes.push({ id: uid(), type: $(p + "Type").value, content: v, date: today(), due: $(p + "Due").value, done: false, urgent: $(p + "Urgent").checked });
+    txt.value = ""; $(p + "Due").value = ""; $(p + "Urgent").checked = false;
+    changed(c);
+    toast("추가했습니다.");
+  }
+  var DASH_FILTERS = [["open", "미처리"], ["req", "보완요청"], ["memo", "특이사항"], ["log", "진행메모"], ["all", "완료 포함 전체"]];
+  function renderDash() {
+    var all = [];
+    cases.forEach(function (c) { if (!inDashScope(c)) return; c.notes.forEach(function (n) { all.push({ c: c, n: n }); }); });
+    var cnt = { active: 0, wait: 0, ok: 0, no: 0, done: 0, appeal: 0 };
+    cases.forEach(function (c) { var k = scopeOf(c); if (k === "cok" || k === "cno") cnt.done++; else cnt[k]++; if (k === "wait" || k === "ok" || k === "appeal") cnt.active++; });
+    $("dashScope").innerHTML = '<span class="saved" style="align-self:center">표시할 사건</span>' + [["active", "진행 중·승인·불복"], ["wait", "진행 중"], ["ok", "승인"], ["appeal", "불복"], ["done", "종결"]].map(function (f) {
+      return '<button type="button" class="chipbtn" data-dscope="' + f[0] + '" aria-pressed="' + (dashScope === f[0]) + '">' + f[1] + " " + cnt[f[0]] + "</button>";
+    }).join("");
+    var open = all.filter(function (x) { return !x.n.done; });
+    var td = today();
+    var over = open.filter(function (x) { var l = noteLevel(x.n); return l && l.w <= 2; }).length;
+    var soon = open.filter(function (x) { if (!x.n.due) return false; var d = dayDiff(x.n.due, td); return d >= 0 && d <= 7; }).length;
+    var req = open.filter(function (x) { return x.n.type === "보완요청"; }).length;
+    var memo = open.filter(function (x) { return x.n.type === "특이사항"; }).length;
+    var fees = [];
+    cases.forEach(function (c) {
+      if (!inDashScope(c)) return;
+      c.sick.rounds.forEach(function (r, i) { if (r.claimed && !r.feeDone) fees.push({ c: c, label: "휴업급여 " + (i + 1) + "회차", date: r.date, est: roundEst(c, r).fee }); });
+      if (c.cat === "유족사건") {
+        if (c.surv.bereaved.claimed && !c.surv.bereaved.feeDone) fees.push({ c: c, label: "유족급여", date: c.surv.bereaved.date, est: Math.round(digits(c.avgWage) * 1300 * rateNum(c) / 100) });
+        if (c.surv.funeral.claimed && !c.surv.funeral.feeDone) fees.push({ c: c, label: "장례비", date: c.surv.funeral.date, est: Math.round(digits(c.avgWage) * 120 * rateNum(c) / 100) });
+      }
+      if (c.dis.claimed && !c.dis.feeDone) fees.push({ c: c, label: "장해급여", date: c.dis.date, est: (disEst(c) || { fee: 0 }).fee });
+    });
+    function tile(num, lbl, alert) { return '<div class="tile' + (alert && num ? " alert" : "") + '"><div class="num">' + num + '</div><div class="lbl">' + lbl + "</div></div>"; }
+    $("dashTiles").innerHTML = tile(req, "미처리 보완요청", false) + tile(over, "지금 확인 필요 (기한 지남·오늘·긴급)", true) + tile(soon, "7일 안에 기한", false) + tile(memo, "미처리 특이사항", false) + tile(fees.length, "수임료 미정산 청구", true);
+    $("dashFilters").innerHTML = DASH_FILTERS.map(function (f) {
+      return '<button type="button" class="chipbtn" data-dfilter="' + f[0] + '" aria-pressed="' + (dashFilter === f[0]) + '">' + f[1] + "</button>";
+    }).join("");
+    var list = all.filter(function (x) {
+      if (dashFilter === "all") return true;
+      if (dashFilter === "log") return x.n.type === "진행메모";
+      if (x.n.done) return false;
+      if (dashFilter === "req") return x.n.type === "보완요청";
+      if (dashFilter === "memo") return x.n.type === "특이사항";
+      return x.n.type !== "진행메모";
+    }).sort(function (a, b) { return noteCmp(a.n, b.n); });
+    $("dashList").innerHTML = list.length ? list.map(function (x) { return noteHTML(x.c, x.n, true); }).join("")
+      : '<li class="empty">' + (all.length ? "해당하는 항목이 없습니다." : "등록된 항목이 없습니다. 위에서 사건을 고르고 추가하세요.") + "</li>";
+    $("feeList").innerHTML = fees.length ? fees.map(function (x) {
+      return '<li class="note"><div class="nbody"><div class="nmeta"><span class="badge b-wait">' + x.label + "</span>" +
+        '<button type="button" class="linkbtn" data-opencase="' + esc(x.c.id) + '">' + esc(x.c.name || "(이름 없음)") + "</button>" +
+        '<span class="saved">' + (x.date ? "청구일 " + fmtDate(x.date) : "청구일 미입력") + "</span>" +
+        '<span class="saved">' + esc(rateText(x.c)) + "</span>" + (x.est ? '<span class="saved">예상 수임료 ' + won(x.est) + "</span>" : "") + "</div></div></li>";
+    }).join("") : '<li class="empty">수임료가 미정산인 청구가 없습니다.</li>';
+    var sel = $("dashCase"), keep = sel.value;
+    var opts = cases.slice().sort(function (a, b) { return (a.name || "").localeCompare(b.name || "", "ko"); });
+    sel.innerHTML = opts.length ? opts.map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(c.name || "(이름 없음)") + "</option>"; }).join("")
+      : '<option value="">사건 없음</option>';
+    if (keep && findCase(keep)) sel.value = keep;
+  }
+  function setView(v) {
+    view = v;
+    $("app").hidden = v !== "cases";
+    $("dash").hidden = v !== "dash";
+    $("tabCases").setAttribute("aria-selected", v === "cases");
+    $("tabDash").setAttribute("aria-selected", v === "dash");
+    $("todo").hidden = v !== "todo";
+    $("tabTodo").setAttribute("aria-selected", v === "todo");
+    if (v === "dash") renderDash();
+    if (v === "todo") renderTodos();
+  }
+
+  /* ---------- actions ---------- */
+  function select(id) {
+    selId = id;
+    var sc0 = id && findCase(id);
+    if (sc0) openCaseFolders(sc0);
+    try { location.hash = id || ""; } catch (e) {}
+    renderList();
+    renderDetail();
+  }
+  function toast(msg) {
+    var t = $("toast");
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(function () { t.hidden = true; }, 1800);
+  }
+  function copyText(text, inputEl) {
+    function fallback() {
+      if (inputEl) { inputEl.focus(); inputEl.select(); }
+      toast("선택했습니다. 길게 눌러 복사하세요.");
+    }
+    try {
+      navigator.clipboard.writeText(text).then(function () { toast("복사했습니다."); }, fallback);
+    } catch (e) { fallback(); }
+  }
+
+  function newCase(cat) {
+    setView("cases");
+    var c = blank();
+    c.cat = cat;
+    cases.push(c);
+    persist();
+    filter = "all"; query = ""; $("search").value = "";
+    closed["top:wait"] = false;
+    closed["cat:wait:" + (cat || "미분류")] = false;
+    select(c.id);
+    var f = $("fName"); if (f) f.focus();
+  }
+  $("btnNew").addEventListener("click", function () { newCase(""); });
+  $("search").addEventListener("input", function (e) { query = e.target.value.trim(); renderList(); });
+  $("cases").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-id]");
+    if (b) select(b.dataset.id);
+  });
+  $("btnClearSamples").addEventListener("click", function () {
+    cases = cases.filter(function (c) { return !c.sample; });
+    todos = todos.filter(function (t) { return !t.sample; });
+    persist(); persistTodos();
+    if (!cur()) selId = null;
+    renderList(); renderDetail();
+  });
+
+  var dp = $("detailPanel");
+  function onField(e) {
+    var el = e.target;
+    if (el.dataset && el.dataset.ei !== undefined) {
+      var cE = cur(); if (!cE) return;
+      var ex = cE.exams[+el.dataset.ei];
+      if (ex) { ex[el.dataset.ef] = el.value; touch(cE); }
+      return;
+    }
+    if (el.dataset && el.dataset.ri !== undefined && (el.dataset.pf || el.dataset.rf)) {
+      var c0 = cur(); if (!c0) return;
+      var rd = c0.sick.rounds[+el.dataset.ri]; if (!rd) return;
+      if (el.dataset.rf === "feeAmount") {
+        var dgf = el.value.replace(/\D/g, "").slice(0, 12);
+        el.value = dgf ? Number(dgf).toLocaleString("en-US") : "";
+      }
+      if (el.dataset.pf) rd.periods[+el.dataset.pi][el.dataset.pf] = el.value;
+      else rd[el.dataset.rf] = el.type === "checkbox" ? el.checked : el.value;
+      touch(c0);
+      return;
+    }
+    if (!el.dataset || !el.dataset.f) return;
+    var c = cur(); if (!c) return;
+    if (el.dataset.f === "avgWage" || /\.feeAmount$/.test(el.dataset.f)) {
+      var dgw = el.value.replace(/\D/g, "").slice(0, 12);
+      el.value = dgw ? Number(dgw).toLocaleString("en-US") : "";
+    }
+    if (el.dataset.f === "rrn") {
+      var dg = el.value.replace(/\D/g, "").slice(0, 13);
+      el.value = dg.length > 6 ? dg.slice(0, 6) + "-" + dg.slice(6) : dg;
+    }
+    var v = el.type === "checkbox" ? el.checked : el.value;
+    if (el.type === "radio" && !el.checked) return;
+    var sb = scopeOf(c);
+    setP(c, el.dataset.f, v);
+    var sa = scopeOf(c);
+    if (sa !== sb) { openCaseFolders(c); toast(SCOPE_MSG[sa]); }
+    if (el.dataset.f === "result") resetSecPrefs(c);
+    touch(c);
+  }
+  dp.addEventListener("input", onField);
+  dp.addEventListener("change", onField);
+  dp.addEventListener("keydown", function (e) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.classList) {
+      if (e.target.classList.contains("shead")) { e.preventDefault(); toggleSec(e.target.parentNode.id); }
+      else if (e.target.classList.contains("rhead") && e.target.parentNode.dataset.round !== undefined) { e.preventDefault(); toggleRound(e.target.parentNode.dataset.round); }
+    }
+  });
+  dp.addEventListener("click", function (e) {
+    var c = cur(); if (!c) return;
+    var sh = e.target.closest("h3.shead");
+    if (sh && !e.target.closest("button")) { toggleSec(sh.parentNode.id); return; }
+    var rh = e.target.closest(".rhead");
+    if (rh && rh.parentNode.dataset.round !== undefined && !e.target.closest("button")) { toggleRound(rh.parentNode.dataset.round); return; }
+    var t = e.target.closest("button"); if (!t) return;
+    if (t.dataset.jump) {
+      var jid = t.dataset.jump;
+      secPref[c.id + ":" + jid] = true;
+      setSecOpen(c, jid, true);
+      var tg = $(jid);
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (tg) tg.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      return;
+    }
+    if (t.dataset.secall) {
+      var openAll = t.dataset.secall === "expand";
+      SECS.forEach(function (s) { if (s[0] !== "secResult" && $(s[0])) { secPref[c.id + ":" + s[0]] = openAll; setSecOpen(c, s[0], openAll); } });
+      return;
+    }
+    if (t.id === "btnEstNote") {
+      var en = $("estNote");
+      en.hidden = !en.hidden;
+      t.setAttribute("aria-expanded", String(!en.hidden));
+      return;
+    }
+    if (t.id === "btnBack") { selId = null; try { location.hash = ""; } catch (x) {} renderList(); renderDetail(); return; }
+    if (t.id === "btnRrnToggle") {
+      var ri0 = $("fRrn");
+      if (ri0.type === "password") {
+        ri0.type = "text"; t.textContent = "가리기";
+        clearTimeout(onField.rt);
+        onField.rt = setTimeout(maskRrn, 15000);
+      } else maskRrn();
+      return;
+    }
+    if (t.id === "btnAddExam") {
+      c.exams.push({ date: "", hospital: c.hospital || "", result: "" });
+      renderExams(c);
+      touch(c);
+      var ed = $("eDate" + (c.exams.length - 1)); if (ed) ed.focus();
+      return;
+    }
+    if (t.dataset.delexam !== undefined) {
+      if (!t.dataset.armed) {
+        t.dataset.armed = "1";
+        t.textContent = "한 번 더 누르면 삭제";
+        setTimeout(function () { t.textContent = "삭제"; delete t.dataset.armed; }, 3000);
+        return;
+      }
+      c.exams.splice(+t.dataset.delexam, 1);
+      renderExams(c);
+      touch(c);
+      return;
+    }
+    if (t.dataset.fillfee !== undefined) {
+      var fr = c.sick.rounds[+t.dataset.fillfee], fe = roundEst(c, fr);
+      if (!fe.fee) { toast("평균임금, 요양기간, 약정 비율을 먼저 입력하세요."); return; }
+      fr.feeAmount = fe.fee.toLocaleString("en-US");
+      renderRounds(c);
+      touch(c);
+      toast("예상 수임료를 넣었습니다. 실제 정산액에 맞게 고치세요.");
+      return;
+    }
+    if (t.id === "btnAddRound") {
+      var rs = c.sick.rounds, lastR = rs[rs.length - 1], nr = newRound();
+      if (lastR) { nr.branch = lastR.branch; nr.name = lastR.name; nr.phone = lastR.phone; }
+      rs.push(nr);
+      renderRounds(c);
+      touch(c);
+      var fi = $("r" + (rs.length - 1) + "Date"); if (fi) fi.focus();
+      return;
+    }
+    if (t.dataset.addperiod !== undefined) {
+      var ri = +t.dataset.addperiod, ps = c.sick.rounds[ri].periods, prev = ps[ps.length - 1], st = "";
+      if (prev && prev.end) st = new Date(D(prev.end) + 864e5).toISOString().slice(0, 10);
+      ps.push({ start: st, end: "" });
+      renderRounds(c);
+      touch(c);
+      var ni = $("pS" + ri + "_" + (ps.length - 1)); if (ni) ni.focus();
+      return;
+    }
+    if (t.dataset.delperiod) {
+      var ij = t.dataset.delperiod.split(":");
+      c.sick.rounds[+ij[0]].periods.splice(+ij[1], 1);
+      renderRounds(c);
+      touch(c);
+      return;
+    }
+    if (t.dataset.delround !== undefined) {
+      if (!t.dataset.armed) {
+        t.dataset.armed = "1";
+        t.textContent = "한 번 더 누르면 삭제";
+        setTimeout(function () { t.textContent = "회차 삭제"; delete t.dataset.armed; }, 3000);
+        return;
+      }
+      c.sick.rounds.splice(+t.dataset.delround, 1);
+      Object.keys(roundPref).forEach(function (k) { if (k.indexOf(c.id + ":") === 0) delete roundPref[k]; });
+      renderRounds(c);
+      touch(c);
+      return;
+    }
+    if (t.dataset.copy) {
+      var inp = $(t.dataset.copy);
+      if (inp.value) copyText(inp.value, inp); else toast("연락처가 비어 있습니다.");
+      return;
+    }
+    if (t.dataset.today) {
+      var d = $(t.dataset.today);
+      d.value = today();
+      d.dispatchEvent(new Event("change", { bubbles: true }));
+      return;
+    }
+    if (t.id === "btnDel") {
+      $("delArea").innerHTML = '<div class="confirm"><span>이 사건을 삭제할까요? 되돌릴 수 없습니다.</span>' +
+        '<button type="button" class="btn small danger" id="btnDelYes">삭제</button>' +
+        '<button type="button" class="btn small" id="btnDelNo">취소</button></div>';
+      return;
+    }
+    if (t.id === "btnDelNo") {
+      $("delArea").innerHTML = '<button type="button" class="btn small danger" id="btnDel">이 사건 삭제</button>';
+      return;
+    }
+    if (t.id === "btnDelYes") {
+      cases = cases.filter(function (x) { return x.id !== c.id; });
+      persist();
+      select(null);
+    }
+  });
+
+  /* ---------- backup ---------- */
+  var pending = null;
+  var META_KEY = "sanjae-meta-v1", meta = { lastBackup: 0 };
+  try { var mraw = localStorage.getItem(META_KEY); if (mraw) meta = Object.assign(meta, JSON.parse(mraw)); } catch (e) {}
+  function saveMeta() { try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch (e) {} }
+  function renderBackupFlag() {
+    var d = meta.lastBackup ? Math.floor((Date.now() - meta.lastBackup) / 864e5) : null;
+    var real = cases.some(function (c) { return !c.sample; }) || todos.some(function (t) { return !t.sample; });
+    $("bkFlag").textContent = " · " + (d === null ? "백업 안 함" : d === 0 ? "오늘 백업" : d + "일 전");
+    $("btnBackup").classList.toggle("warn", real && (d === null || d >= 14));
+  }
+  function exportText() {
+    var inc = $("bkRrn").checked;
+    return JSON.stringify({
+      version: 2,
+      cases: cases.map(function (c) {
+        if (inc) return c;
+        var x = Object.assign({}, c); x.rrn = ""; return x;
+      }),
+      todos: todos
+    }, null, 1);
+  }
+  var pendingTodos = null;
+  $("bkRrn").addEventListener("change", function () { $("backupText").value = exportText(); });
+  $("btnBackup").addEventListener("click", function () {
+    var p = $("backupPanel");
+    p.hidden = !p.hidden;
+    if (!p.hidden) { $("backupText").value = exportText(); $("restoreConfirm").hidden = true; }
+  });
+  $("btnCloseBackup").addEventListener("click", function () { $("backupPanel").hidden = true; });
+  $("btnCopyBackup").addEventListener("click", function () {
+    var ta = $("backupText");
+    ta.value = exportText();
+    copyText(ta.value, ta);
+    meta.lastBackup = Date.now(); saveMeta(); renderBackupFlag();
+  });
+  $("btnRestore").addEventListener("click", function () {
+    try {
+      var a = JSON.parse($("backupText").value);
+      var ac = Array.isArray(a) ? a : a && a.cases;
+      if (!Array.isArray(ac)) throw new Error("bad format");
+      pending = ac.map(normalize);
+      pendingTodos = (!Array.isArray(a) && Array.isArray(a.todos)) ? a.todos.map(normTodo) : null;
+      $("restoreMsg").textContent = "사건 " + pending.length + "건" + (pendingTodos ? "과 할 일 " + pendingTodos.length + "건" : "") + "으로 현재 기록(사건 " + cases.length + "건" + (pendingTodos ? ", 할 일 " + todos.length + "건" : "") + ")을 덮어씁니다.";
+      $("restoreConfirm").hidden = false;
+    } catch (e) {
+      pending = null;
+      toast("백업 내용을 읽을 수 없습니다. 복사한 내용 전체를 붙여넣었는지 확인하세요.");
+    }
+  });
+  $("btnRestoreNo").addEventListener("click", function () { pending = null; $("restoreConfirm").hidden = true; });
+  $("btnRestoreYes").addEventListener("click", function () {
+    if (!pending) return;
+    cases = pending.map(function (n) {
+      if (!n.rrn) { var old = findCase(n.id); if (old && old.rrn) n.rrn = old.rrn; }
+      return n;
+    });
+    pending = null;
+    if (pendingTodos) { todos = pendingTodos; persistTodos(); }
+    pendingTodos = null;
+    persist();
+    $("restoreConfirm").hidden = true; $("backupPanel").hidden = true;
+    select(null);
+    toast("복원했습니다.");
+  });
+
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button");
+    if (!b) return;
+    var ds = b.dataset;
+    if (ds.addnote) addNote(ds.addnote);
+    else if (ds.delnote) {
+      var c = findCase(ds.caseid);
+      if (c) { c.notes = c.notes.filter(function (n) { return n.id !== ds.delnote; }); changed(c); }
+    } else if (ds.opencase) { setView("cases"); select(ds.opencase); }
+    else if (ds.dfilter) { dashFilter = ds.dfilter; renderDash(); }
+    else if (ds.folder) { closed[ds.folder] = !closed[ds.folder]; renderList(); }
+    else if (ds.newin) newCase(ds.newin === "미분류" ? "" : ds.newin);
+    else if (ds.dscope) { dashScope = ds.dscope; renderDash(); }
+    else if (ds.alertmode) { alertMode = ds.alertmode; renderAlerts(); }
+    else if (ds.urgent) {
+      var cu = findCase(ds.caseid);
+      var nu = cu && cu.notes.filter(function (x) { return x.id === ds.urgent; })[0];
+      if (nu) { nu.urgent = !nu.urgent; changed(cu); }
+    }
+    else if (ds.addtodo) addTodo();
+    else if (ds.deltodo) { todos = todos.filter(function (t) { return t.id !== ds.deltodo; }); changedTodo(); }
+    else if (ds.todourgent) {
+      var tu = todos.filter(function (t) { return t.id === ds.todourgent; })[0];
+      if (tu) { tu.urgent = !tu.urgent; tu.sample = false; changedTodo(); }
+    }
+    else if (ds.todofilter) { todoFilter = ds.todofilter; renderTodos(); }
+    else if (ds.opentodo) setView("todo");
+    else if (ds.tab) setView(ds.tab);
+  });
+  document.addEventListener("change", function (e) {
+    var el = e.target;
+    if (el.dataset && el.dataset.tododone) {
+      var td0 = todos.filter(function (t) { return t.id === el.dataset.tododone; })[0];
+      if (td0) { td0.done = el.checked; td0.doneDate = el.checked ? today() : ""; td0.sample = false; changedTodo(); }
+      return;
+    }
+    if (!el.dataset || !el.dataset.notedone) return;
+    var c = findCase(el.dataset.caseid);
+    var n = c && c.notes.filter(function (x) { return x.id === el.dataset.notedone; })[0];
+    if (n) { n.done = el.checked; changed(c); }
+  });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id === "todoText") { e.preventDefault(); addTodo(); return; }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.target.id === "cardText" || e.target.id === "dashText")) {
+      e.preventDefault();
+      addNote(e.target.id.slice(0, -4));
+    }
+  });
+
+  function maskRrn() {
+    var i = $("fRrn"), b = $("btnRrnToggle");
+    if (i) i.type = "password";
+    if (b) b.textContent = "보기";
+  }
+  var idleTimer = null;
+  function cover() {
+    maskRrn();
+    $("wrap").hidden = true;
+    $("cover").hidden = false;
+  }
+  function uncover() {
+    $("cover").hidden = true;
+    $("wrap").hidden = false;
+    armIdle();
+  }
+  function armIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(cover, 5 * 60 * 1000);
+  }
+  $("btnCover").addEventListener("click", cover);
+  $("btnUncover").addEventListener("click", uncover);
+  ["pointerdown", "keydown", "scroll"].forEach(function (ev) {
+    document.addEventListener(ev, function () { if (!$("cover").hidden) return; armIdle(); }, { passive: true });
+  });
+  armIdle();
+
+  /* ---------- 기기 간 동기화 (db: 내 계정 전용 경로 data/users/<내 ID>, 주민등록번호 포함) ---------- */
+  var sync = { col: null, ready: false, got: false, applying: false, busy: false, again: false, timer: null, last: {}, known: {} };
+  var SYNC_KEY = "sanjae-sync-v1";
+  try { var skr = localStorage.getItem(SYNC_KEY); if (skr) sync.known = JSON.parse(skr) || {}; } catch (e) {}
+  function saveKnown() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync.known)); } catch (e) {} }
+  function setSyncState(t) { var el = $("syncState"); if (el) el.textContent = t ? "· " + t : ""; }
+  function nowHM() { return new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }); }
+  function caseJson(c) { return JSON.stringify(c); }
+  function todoJson(t) { var x = Object.assign({}, t); delete x.upd; return JSON.stringify(x); }
+  function sdocId(kind, id) { return (kind === "case" ? "k_" : "t_") + id; }
+  function stampTodos() {
+    todos.forEach(function (t) {
+      if (t.sample) return;
+      if (!t.upd || (sync.got && !sync.applying && sync.last[sdocId("todo", t.id)] !== todoJson(t))) t.upd = Date.now();
+    });
+  }
+  function syncPush() {
+    if (!sync.got || sync.applying) return;
+    clearTimeout(sync.timer);
+    sync.timer = setTimeout(syncFlush, 900);
+    setSyncState("동기화 대기");
+  }
+  function seq(fns) { return fns.reduce(function (p, f) { return p.then(f); }, Promise.resolve()); }
+  function syncFlush() {
+    if (!sync.col) return;
+    if (sync.busy) { sync.again = true; return; }
+    sync.busy = true;
+    var tasks = [], seen = {};
+    cases.forEach(function (c) {
+      if (c.sample) return;
+      var id = sdocId("case", c.id), j = caseJson(c);
+      seen[id] = 1;
+      if (sync.last[id] === j) return;
+      tasks.push(function () { return sync.col.doc(id).set({ k: "case", u: c.updated, j: j }).then(function () { sync.last[id] = j; sync.known[id] = 1; }); });
+    });
+    todos.forEach(function (t) {
+      if (t.sample) return;
+      var id = sdocId("todo", t.id), j = todoJson(t);
+      seen[id] = 1;
+      if (sync.last[id] === j) return;
+      tasks.push(function () { return sync.col.doc(id).set({ k: "todo", u: t.upd || 1, j: j }).then(function () { sync.last[id] = j; sync.known[id] = 1; }); });
+    });
+    Object.keys(sync.known).forEach(function (id) {
+      if (seen[id]) return;
+      tasks.push(function () { return sync.col.doc(id)["delete"]().then(function () { delete sync.known[id]; delete sync.last[id]; }); });
+    });
+    seq(tasks).then(function () { saveKnown(); setSyncState("동기화됨 " + nowHM()); }, function (e) { sync.err = (e && e.code) || "알 수 없음"; setSyncState("동기화 실패 · 이 기기에는 저장됨"); }).then(function () {
+      sync.busy = false;
+      if (sync.again) { sync.again = false; syncFlush(); }
+    });
+  }
+  function applyRemote(snap) {
+    var md = snap.metadata || {};
+    if (md.fromCache) return;
+    var first = !sync.got;
+    sync.got = true;
+    sync.applying = true;
+    var remote = {}, nRemote = 0, selHit = false, changedAny = false;
+    snap.docs.forEach(function (d) {
+      if (!d.exists) return;
+      var b = d.data() || {}, id = d.id;
+      remote[id] = 1; nRemote++;
+      if (id === "m_backup") { sync.lastBackup = b.date || ""; nRemote--; return; }
+      if (typeof b.j !== "string") return;
+      if (sync.last[id] === b.j) { sync.known[id] = 1; return; }
+      var obj;
+      try { obj = JSON.parse(b.j); } catch (e) { return; }
+      sync.known[id] = 1;
+      if (b.k === "case") {
+        var loc = findCase(obj.id);
+        if (loc && !(b.u > loc.updated)) return;
+        var n = normalize(obj);
+        if (loc) { if (!n.rrn) n.rrn = loc.rrn || ""; cases[cases.indexOf(loc)] = n; } else cases.push(n);
+        sync.last[id] = caseJson(n); changedAny = true;
+        if (n.id === selId) selHit = true;
+      } else if (b.k === "todo") {
+        var tl = todos.filter(function (t) { return t.id === obj.id; })[0];
+        if (tl && !(b.u > (tl.upd || 0))) return;
+        var nt = normTodo(obj); nt.upd = b.u || 1;
+        if (tl) todos[todos.indexOf(tl)] = nt; else todos.push(nt);
+        sync.last[id] = todoJson(nt); changedAny = true;
+      }
+    });
+    sync.nk = Object.keys(remote).filter(function (k) { return k.charAt(0) === "k"; }).length;
+    sync.nt = Object.keys(remote).filter(function (k) { return k.charAt(0) === "t"; }).length;
+    Object.keys(sync.known).forEach(function (id) {
+      if (remote[id]) return;
+      var raw = id.slice(2), before;
+      if (id.charAt(0) === "k") {
+        before = cases.length;
+        cases = cases.filter(function (c) { return c.id !== raw; });
+        if (cases.length !== before) { changedAny = true; if (raw === selId) selHit = true; }
+      } else {
+        before = todos.length;
+        todos = todos.filter(function (t) { return t.id !== raw; });
+        if (todos.length !== before) changedAny = true;
+      }
+      delete sync.known[id]; delete sync.last[id];
+    });
+    if (first && nRemote > 0) {
+      var cn = cases.length, tn = todos.length;
+      cases = cases.filter(function (c) { return !c.sample; });
+      todos = todos.filter(function (t) { return !t.sample; });
+      if (cases.length !== cn || todos.length !== tn) changedAny = true;
+    }
+    if (changedAny) { persist(); persistTodos(); }
+    saveKnown();
+    if (!cur()) selId = null;
+    renderList();
+    var ae = document.activeElement;
+    if ((selHit || !cur()) && !(ae && $("detailPanel").contains(ae) && cur())) renderDetail();
+    if (view === "todo") renderTodos();
+    sync.applying = false;
+    setSyncState("동기화됨 " + nowHM());
+    syncPush();
+    if (first) maybeAutoBackup();
+  }
+  function syncInit() {
+    var cl = window.claude;
+    if (!cl || !cl.use) return;
+    setSyncState("동기화 연결 중");
+    var tmo = setTimeout(function () { if (!sync.got) setSyncState("동기화 연결 안 됨 · 이 기기에만 저장 중"); }, 10000);
+    Promise.all([cl.use("db"), cl.use("user")]).then(function (r) {
+      var db = r[0], user = r[1];
+      if (!db || !user) { clearTimeout(tmo); setSyncState("동기화 안 됨 · 이 기기에만 저장"); return null; }
+      return user.id().then(function (uid) {
+        if (!uid) { clearTimeout(tmo); setSyncState("동기화 안 됨 · 이 기기에만 저장"); return; }
+        sync.col = db.collection("data/users/" + uid);
+        sync.ready = true;
+        sync.col.onSnapshot(function (snap) { clearTimeout(tmo); applyRemote(snap); }, function (e) { clearTimeout(tmo); sync.err = (e && e.code) || "알 수 없음"; setSyncState("동기화 오류 (" + sync.err + ")"); });
+      });
+    })["catch"](function () { clearTimeout(tmo); setSyncState("동기화 안 됨 · 이 기기에만 저장"); });
+  }
+
+  function syncReport() {
+    var lc = cases.filter(function (c) { return !c.sample; }).length, lt = todos.filter(function (t) { return !t.sample; }).length;
+    return ["이 기기: 사건 " + lc + "건 · 할 일 " + lt + "건",
+      sync.got ? "서버: 사건 " + sync.nk + "건 · 할 일 " + sync.nt + "건" : (sync.ready ? "서버 응답 대기 중" : "서버에 연결되지 않음 (이 기기에만 저장 중)"),
+      sync.err ? "마지막 오류: " + sync.err : "",
+      "양쪽 숫자가 같으면 동기화된 것입니다. 다른 기기에서도 같은 숫자가 보여야 합니다."].filter(Boolean).join(" / ");
+  }
+  $("syncState").addEventListener("click", function () {
+    var p = $("syncInfo");
+    p.hidden = !p.hidden;
+    if (!p.hidden) $("syncInfoTxt").textContent = syncReport();
+  });
+  $("btnSyncNow").addEventListener("click", function () {
+    if (!sync.got) { toast("서버에 아직 연결되지 않았습니다."); return; }
+    sync.last = {};
+    syncFlush();
+    toast("전체를 다시 올립니다.");
+    setTimeout(function () { $("syncInfoTxt").textContent = syncReport(); }, 2500);
+  });
+
+  /* ---------- 구글 드라이브 백업 (mcp: Google Drive create_file → 1. 산재사건폴더/사건관리 자동백업) ---------- */
+  var DRIVE_FOLDER = "1a0Ir5rHo498TDVQ0r11-IQ3KsDkDftAg";
+  var drive = { mcp: null, busy: false, auto: false };
+  function driveMsg(t) { var e = $("bkDriveState"); if (e) e.textContent = t; }
+  function backupText() {
+    return JSON.stringify({
+      version: 2,
+      cases: cases.filter(function (c) { return !c.sample; }).map(function (c) { var x = Object.assign({}, c); x.rrn = ""; return x; }),
+      todos: todos.filter(function (t) { return !t.sample; })
+    }, null, 1);
+  }
+  function driveErr(e) {
+    var c = e && e.code;
+    if (c === "server_not_connected" || c === "server_not_found") return "구글 드라이브가 연결되어 있지 않습니다 (Claude 설정 → 커넥터에서 연결)";
+    if (c === "needs_reauth") return "구글 드라이브 연결이 만료되었습니다 (Claude 설정 → 커넥터에서 다시 연결)";
+    if (c === "approval_required" || c === "not_in_manifest") return "이 페이지의 구글 드라이브 사용을 허용해야 합니다";
+    if (c === "blocked_by_policy") return "조직 정책으로 구글 드라이브 사용이 막혀 있습니다";
+    return "드라이브 백업 실패 (" + (c || "알 수 없음") + ")";
+  }
+  function runDriveBackup(auto) {
+    if (drive.busy) return;
+    if (!drive.mcp) { driveMsg("이 화면에서는 드라이브 백업을 쓸 수 없습니다"); return; }
+    if (!cases.some(function (c) { return !c.sample; })) { driveMsg("백업할 사건이 없습니다"); return; }
+    drive.busy = true;
+    driveMsg("드라이브에 백업 중…");
+    var d = today(), hm = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+    var title = "산재사건관리_백업_" + d + (auto ? "" : "_" + hm) + ".json";
+    drive.mcp.callTool("Google Drive", "create_file", { title: title, textContent: backupText(), contentMimeType: "application/json", disableConversionToGoogleType: true, parentId: DRIVE_FOLDER }).then(function () {
+      meta.lastBackup = Date.now(); saveMeta(); renderBackupFlag();
+      sync.lastBackup = d;
+      if (sync.col) sync.col.doc("m_backup").set({ k: "meta", date: d });
+      driveMsg("드라이브 백업 완료 · " + title);
+    }, function (e) { driveMsg(driveErr(e)); }).then(function () { drive.busy = false; });
+  }
+  function maybeAutoBackup() {
+    if (!drive.mcp || drive.auto) return;
+    drive.auto = true;
+    if (sync.lastBackup === today()) return;
+    runDriveBackup(true);
+  }
+  function initDrive() {
+    var cl = window.claude;
+    if (!cl || !cl.use) return;
+    $("btnDriveBackup").addEventListener("click", function () { runDriveBackup(false); });
+    cl.use("mcp").then(function (m) { drive.mcp = m; if (m && sync.got) maybeAutoBackup(); }).then(null, function () {});
+  }
+
+  /* ---------- PC 앱 설치 버튼 (Claude 데스크톱 앱에서 "앱으로 설치") ---------- */
+  function initInstall() {
+    var cl = window.claude, btn = $("btnInstall");
+    if (!cl || !cl.use || !btn) return;
+    cl.use("desktop").then(function (d) {
+      if (!d || !d.install) return;
+      function paint(state) {
+        if (state === "opened" || state === "cancelled") return;
+        var open = state === "installed" && d.install.open;
+        if (open || state === "available") {
+          btn.hidden = false;
+          btn.textContent = open ? "PC 앱 열기" : "PC 앱으로 설치";
+          btn.onclick = function () { d.install[open ? "open" : "request"]().then(paint, function () {}); };
+        } else btn.hidden = true;
+      }
+      return d.install.state().then(paint);
+    }).then(null, function () {});
+  }
+
+  /* ---------- boot ---------- */
+  $("dashForm").innerHTML = noteForm("dash", true);
+  window.addEventListener("resize", function () { renderAlerts(); });
+  var loaded = load();
+  cases = loaded || seed();
+  if (!loaded) persist();
+  var tl = loadTodos();
+  todos = tl || (loaded ? [] : seedTodos());
+  if (!tl) persistTodos();
+  $("storageWarn").hidden = storageOk;
+  try {
+    var h = location.hash.replace("#", "");
+    if (h && cases.some(function (c) { return c.id === h; })) { selId = h; openCaseFolders(findCase(h)); }
+  } catch (e) {}
+  renderList();
+  renderDetail();
+  syncInit();
+  initInstall();
+  initDrive();
+})();
+</script>
+
+</body></html>
