@@ -4,6 +4,10 @@
 var PROP = PropertiesService.getScriptProperties();
 var FOLDER_NAME = '산재사건관리 앱 데이터';
 var FILE_NAME = 'sanjae-data.json';
+/* 자동 백업 폴더: 비워 두면 내 드라이브에 '산재사건관리 자동백업' 폴더를 자동으로 만들어 그 안에 백업 파일을 저장합니다.
+ * 이미 쓰는 폴더가 있으면 그 폴더 주소(.../folders/여기)의 긴 글자를 아래 따옴표 안에 넣으세요. */
+var BACKUP_FOLDER_ID = '';
+var BACKUP_FOLDER_NAME = '산재사건관리 자동백업';
 
 function doGet() { return ContentService.createTextOutput('ok'); }
 
@@ -29,6 +33,14 @@ function dataFile_() {
   var folder = it.hasNext() ? it.next() : DriveApp.createFolder(FOLDER_NAME);
   var f = folder.createFile(FILE_NAME, '{}', 'application/json');
   PROP.setProperty('fid', f.getId());
+  return f;
+}
+function backupFolder_() {
+  var id = BACKUP_FOLDER_ID || PROP.getProperty('bfid');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) {} }
+  var it = DriveApp.getFoldersByName(BACKUP_FOLDER_NAME);
+  var f = it.hasNext() ? it.next() : DriveApp.createFolder(BACKUP_FOLDER_NAME);
+  PROP.setProperty('bfid', f.getId());
   return f;
 }
 function readDocs_() {
@@ -79,7 +91,7 @@ function handle(req) {
       return { ok: true, docs: docs };
     }
     if (a === 'backup') {
-      DriveApp.getFolderById(String(req.parentId)).createFile(String(req.title), String(req.text), 'application/json');
+      backupFolder_().createFile(String(req.title), String(req.text), 'application/json');
       return { ok: true };
     }
     return { ok: false, error: 'bad' };
