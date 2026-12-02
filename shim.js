@@ -85,14 +85,17 @@
 
   function showUrl(msg) {
     render(function (box) {
-      box.appendChild(el("p", null, "이 기기를 내 구글 드라이브 저장소에 연결합니다. 컴퓨터 앱에서 '휴대폰 연결 (QR)'을 눌러 나오는 QR을 찍으면 자동으로 연결됩니다. 직접 하시려면 '연결 주소'를 붙여넣어 주세요."));
+      box.appendChild(el("p", null, "이 기기를 내 구글 드라이브 저장소에 연결합니다. 컴퓨터 앱에서 '휴대폰 연결 (QR)'을 눌러 나오는 QR을 찍으면 자동으로 연결됩니다. 직접 하시려면 안내받은 '연결 주소'나 '연결 링크'를 통째로 붙여넣어 주세요."));
       var u = field(box, "연결 주소", { id: "agUrl", type: "url", placeholder: "https://script.google.com/macros/s/…/exec", autocomplete: "off" });
       var err = el("div", { "class": "err", role: "alert" }, msg || "");
       var go = el("button", { type: "button", "class": "go" }, "연결");
       box.appendChild(err); box.appendChild(go);
       go.onclick = function () {
         var v = u.value.trim();
-        if (!/^https:\/\/script\.google\.com\/macros\/s\/[^\s]+\/exec$/.test(v)) { err.textContent = "주소 형식이 맞지 않습니다."; return; }
+        try { v = decodeURIComponent(v); } catch (e) {}
+        var mm = /https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_\-]+\/exec/.exec(v);
+        if (!mm) { err.textContent = "주소 형식이 맞지 않습니다. 안내받은 연결 주소(script.google.com/macros/s/…/exec) 또는 연결 링크를 통째로 붙여넣어 주세요."; return; }
+        v = mm[0];
         cfg.url = v; try { localStorage.setItem(K_URL, v); } catch (e) {}
         showStatus();
       };
