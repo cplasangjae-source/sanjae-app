@@ -137,7 +137,7 @@
   }
   function authLost() {
     cfg.pw = ""; try { localStorage.removeItem(K_PW); } catch (e) {}
-    showPw(false, "접속 비밀번호가 바뀌었거나 맞지 않습니다. 다시 입력해 주세요.");
+    showStatus();
   }
   function finish() {
     if (gate) { gate.remove(); gate = null; }

@@ -1,5 +1,5 @@
-const V = "sanjae-v3";
-const ASSETS = ["./", "./index.html", "./qrcode.js?v=3", "./shim.js?v=3", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+const V = "sanjae-v4";
+const ASSETS = ["./", "./index.html", "./qrcode.js?v=4", "./shim.js?v=4", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== V).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", (e) => {
