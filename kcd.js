@@ -37,18 +37,24 @@
     if (!w || w.length < 2 || /^\[/.test(w) || /^[A-Za-z]\d/.test(w) && w.length < 3) { hide(); return; }
     if (cache[w]) { show(el, cache[w]); return; }
     render(el, [], "검색 중…");
-    fetch(URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "searchWrd=" + encodeURIComponent(w) + "&searchTarget=" })
-      .then(function (r) { return r.json(); })
-      .then(function (j) {
-        if (my !== seq) return;
-        var docs = (j && j.result === "S" && j.list && j.list.response && j.list.response.docs) || [], seen = {}, out = [];
-        docs.forEach(function (d) {
-          var code = d.code_title || d.code; if (!code || seen[code]) return; seen[code] = 1;
-          out.push({ code: code, name: strip(d.kor_content || d.kor_text) });
-        });
-        cache[w] = out.slice(0, 12); show(el, cache[w]);
-      })
-      .catch(function () { if (my === seq) render(el, [], "KOICD에 연결하지 못했습니다. 코드를 직접 입력해도 됩니다."); });
+    var tries = [w], nos = w.replace(/\s+/g, ""); if (nos !== w) tries.push(nos); w.split(/\s+/).forEach(function (x) { if (x.length >= 2 && tries.indexOf(x) < 0) tries.push(x); });
+    function ask(i) {
+      if (i >= tries.length) { if (my === seq) { cache[w] = []; show(el, []); } return; }
+      fetch(URL, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "searchWrd=" + encodeURIComponent(tries[i]) + "&searchTarget=" })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (my !== seq) return;
+          var docs = (j && j.result === "S" && j.list && j.list.response && j.list.response.docs) || [], seen = {}, out = [];
+          docs.forEach(function (d) {
+            var code = d.code_title || d.code; if (!code || seen[code]) return; seen[code] = 1;
+            out.push({ code: code, name: strip(d.kor_content || d.kor_text) });
+          });
+          if (!out.length) { ask(i + 1); return; }
+          cache[w] = out.slice(0, 12); show(el, cache[w]);
+        })
+        .catch(function () { if (my === seq) render(el, [], "KOICD에 연결하지 못했습니다. 코드를 직접 입력해도 됩니다."); });
+    }
+    ask(0);
   }
   function show(el, list) {
     list.forEach(function (d) { picks[d.code] = d.name; });
